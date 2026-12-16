@@ -35,6 +35,18 @@ _Full workflow: Configure playlist & EPG sources → Real-time pipeline processi
 
 ---
 
+### Guide recovery
+
+In **Diagnostics → Channel matching**, review ambiguous candidates and use **Rematch** to pin the right guide. **Clear** removes the link until the next match pass. **Guide gaps** shows matched channels with missing listings or a failed refresh. Use **Retry guide** to refresh one ID, or **Check sources** when no enabled scraper covers it.
+
+A routine sync skips a scraper when its last successful grab is less than six hours old and listings run continuously through the requested UTC days. Manual grabs bypass that check. Missing or partial days fall back to another provider, then alternate feeds on the same site, up to three distinct mappings per ID. **Fetch guide data** refreshes direct XMLTV feeds and scrapers and publishes the updated files. A failed refresh preserves existing slots. A channel failure counts once after all attempts, even if more than one provider failed.
+
+Matching uses the playlist ID, the `tvg-name` alias and the displayed name. Conflicting station, market or regional feed identifiers go to review. The M3U export includes only matched channels. Review **Unmatched** after updating if a previously linked stream disappears.
+
+Run `npm run build && node scripts/benchmark-matching.mjs` to time matching on an isolated copy of local catalogue metadata. An optional database path overrides the default `data/local.db`. The benchmark excludes manual overrides, network calls and stream URLs.
+
+Run `npm run bench:first-sync -- synthetic` for local XMLTV or `npm run bench:first-sync -- scraper` for cold and warm scraper runs. Both use temporary databases and skip IPTV-org downloads. Set `SKIP_IPTV_ORG_UPDATE=1` only when using a preloaded catalogue or direct feeds.
+
 ## Quick Start
 
 ### Using Docker (Recommended) – pinned GHCR image
@@ -137,6 +149,7 @@ did.
 | `/api/epg-sources/:key/toggle` | POST | Yes | — |
 | `/api/epg-sources/sync` | POST | Yes | — |
 | `/api/grab` | POST | Yes | — |
+| `/api/grab/retry` | POST | Yes | Retry one matched channel using `channel_id` |
 | `/api/grab-logs` | GET | Yes | — |
 | `/api/grab/sources` | GET | Yes | — |
 | `/api/guide` | GET | No | EPG guide grid data for the streaming UI |

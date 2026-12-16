@@ -4,16 +4,49 @@
 .diagnostics-page {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2xl);
+    gap: var(--space-lg);
 }
 
-/* --- Metrics Grid --- */
+.stat-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-md);
+    margin-bottom: 0;
+}
+.enabled-filter, .page-controls, .source-link, .clear-match {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: var(--font-sm);
+}
+.enabled-filter, .clear-match { cursor: pointer; }
+.enabled-filter input { accent-color: var(--color-primary); width: 16px; height: 16px; }
+.page-controls { font-variant-numeric: tabular-nums; }
+.source-link { color: var(--color-primary); }
+.source-link:hover, .clear-match:hover { text-decoration: underline; }
+.clear-match { background: none; border: 0; padding: 8px; }
+.clear-match:hover { color: var(--color-danger); }
+.coverage { margin-top: 5px; font-size: var(--font-xs); color: var(--text-secondary); }
+.coverage::before {
+    content: ''; display: inline-block; width: 7px; height: 7px;
+    border-radius: 50%; margin-right: 6px; background: var(--color-warning);
+}
+.coverage-good::before { background: var(--color-success); }
+.coverage-failed::before { background: var(--color-danger); }
+.coverage .channel-group { margin-top: 3px; }
+.epg-id-badge, .match-type-tag, .channel-group { overflow-wrap: anywhere; }
+.empty-table-row .btn { margin: 10px; }
+@media (max-width: 768px) {
+    .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tab-nav { gap: 4px; }
+    .tab-nav .tab-btn { flex: 1; padding: 10px 4px; font-size: var(--font-sm); }
+}
 
 /* --- Tabs --- */
 .tab-nav {
     display: flex;
     gap: var(--space-lg);
-    margin-bottom: var(--space-3xl);
+    margin-bottom: 0;
     border-bottom: 1px solid var(--border-subtle);
     padding-bottom: var(--space-sm);
 }
@@ -115,34 +148,6 @@
     box-shadow: 0 0 0 3px rgba(var(--color-primary-rgb), 0.15);
 }
 
-.status-filters {
-    display: flex;
-    gap: var(--space-sm);
-}
-
-.filter-btn {
-    padding: var(--space-sm) var(--space-lg);
-    background: var(--bg-glass-light);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    color: var(--text-muted);
-    font-size: var(--font-md);
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.15s;
-}
-
-.filter-btn:hover {
-    color: var(--text-primary);
-    background: rgba(var(--color-primary-rgb), 0.05);
-}
-
-.filter-btn.active {
-    color: var(--color-primary-text);
-    background: var(--color-primary);
-    border-color: var(--color-primary);
-}
-
 .table-container {
     overflow-x: auto;
 }
@@ -182,7 +187,7 @@
 
 .channel-group {
     font-size: var(--font-xs);
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .epg-id-badge {
@@ -258,6 +263,8 @@
 
 .actions-cell {
     display: flex;
+    align-items: center;
+    flex-wrap: wrap;
     gap: var(--space-sm);
     justify-content: flex-end;
 }
@@ -284,6 +291,7 @@
 }
 
 .search-box-row input {
+    min-width: 0;
     flex: 1;
 }
 
@@ -305,16 +313,19 @@
     background: var(--bg-glass-light);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
-    cursor: pointer;
+    flex-wrap: wrap;
+    gap: 10px;
     transition: all 0.15s;
 }
 
-.rematch-result-item:hover {
+.rematch-result-item:focus-within {
     background: rgba(var(--color-primary-rgb), 0.08);
     border-color: rgba(var(--color-primary-rgb), 0.25);
 }
 
 .result-details {
+    min-width: 0;
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
     gap: var(--space-3xs);
@@ -355,15 +366,14 @@
         gap: var(--space-md);
     }
 
+    .guide-detail { min-width: 0; text-align: right; }
+    .actions-cell { gap: 12px; }
+    .page-controls { flex-wrap: wrap; }
     .search-box {
+        flex: 1 0 100%;
         min-width: 0;
         max-width: none;
         width: 100%;
-    }
-
-    .status-filters {
-        width: 100%;
-        flex-wrap: wrap;
     }
 
     .table-section-header {

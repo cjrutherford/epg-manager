@@ -1,4 +1,4 @@
-import { calculateMatchScore } from '../epg';
+import { calculateMatchScore, chooseMatch } from '../epg';
 
 describe('calculateMatchScore', () => {
     it('should assign a high score for exact ID matches', () => {
@@ -35,4 +35,50 @@ describe('calculateMatchScore', () => {
         expect(res.score).toBeCloseTo(0.60);
         expect(res.reason).toContain('Fuzzy Name Match');
     });
+});
+
+it('leaves affiliate ties for review in either order and honors an exact ID', () => {
+    const options = ['NY.us','LA.us'].map(xmltv_id => ({
+        candidate: {xmltv_id}, score: 0.8, reason: 'Exact Name Match'
+    }));
+    const review = chooseMatch([...options], '');
+    expect(review.match).toBeNull();
+    expect(review.reason).toContain('NY.us');
+    expect(review.reason).toContain('LA.us');
+    expect(chooseMatch([...options].reverse(), '')).toEqual(review);
+    expect(chooseMatch(options,'ny.us').match.xmltv_id).toBe('NY.us');
+});
+
+it('rejects conflicting east and west feeds', () => {
+    const candidate = {xmltv_id: 'News.us', name: 'News West'};
+    const scored = calculateMatchScore({name:'News East US'}, candidate, 'exact_name');
+    expect(chooseMatch([{candidate,...scored}], '').match).toBeNull();
+});
+
+describe('station identity', () => {
+    it.each([
+        ['30A Music', '30AMusic.us@SD', 'KlanMusic.al@SD', 'Klan Music', 'fuzzy'],
+        ['CBN News Channel', 'CBNNews.us@SD', 'FoxNewsChannel.us@SD', 'Fox News Channel', 'fuzzy'],
+        ['ACTV', 'ACTV.us@SD', 'ACTV.be@SD', 'ACTV', 'exact_name'],
+        ['ABC', 'ABC.us@EastHD', 'ABC.us@West', 'ABC', 'normalized_id'],
+        ['Bloomberg', 'Bloomberg.us@LiveEvent', 'Bloomberg.us@US', 'Bloomberg', 'normalized_id']
+    ])('does not silently redirect %s to a different feed', (name,tvg_id,xmltv_id,guideName,type) => {
+        const candidate = {xmltv_id, name:guideName};
+        const score = calculateMatchScore({name,tvg_id},candidate,type,0.1);
+        expect(chooseMatch([{candidate,...score}],tvg_id.toLowerCase()).match).toBeNull();
+    });
+
+    it('keeps compatible feed variants', () => {
+        const ch = {name:'AMC', tvg_id:'AMC.us@EastHD'};
+        const candidate = {name:'AMC', xmltv_id:'AMC.us@East'};
+        expect(calculateMatchScore(ch,candidate,'normalized_id').score).toBeGreaterThan(0.8);
+    });
+});
+
+it('flags even an identical provider alias when canonical station IDs disagree', () => {
+    const candidate = {xmltv_id:'DoraTV.us@US', name:'Peppa Pig'};
+    const scored = calculateMatchScore({name:'Peppa Pig', tvg_id:'PeppaPig.us@SD'}, candidate, 'exact_name');
+    const decision = chooseMatch([{candidate,...scored}], 'peppapig.us@sd');
+    expect(decision.match).toBeNull();
+    expect(decision.reason).toContain('Different station ID');
 });

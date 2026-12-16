@@ -31,7 +31,14 @@ export class AdminLayoutComponent implements OnInit, OnDestroy, AfterViewChecked
 
     @HostListener('window:resize')
     onResize(): void {
-        this.isMobile = window.innerWidth < 768;
+        const mobile = window.innerWidth <= 768;
+        if (mobile !== this.isMobile) this.sidebarOpen = !mobile;
+        this.isMobile = mobile;
+    }
+
+    @HostListener('window:keydown.escape')
+    closeDrawer(): void {
+        if (this.isMobile) this.sidebarOpen = false;
     }
 
     private subscriptions: Subscription[] = [];
@@ -51,8 +58,7 @@ export class AdminLayoutComponent implements OnInit, OnDestroy, AfterViewChecked
 
     ngOnInit(): void {
         if (this.isBrowser) {
-            this.isMobile = window.innerWidth < 768;
-            if (this.isMobile) this.sidebarOpen = false;
+            this.onResize();
         }
 
         // Track the session for the life of the shell, not just at startup.

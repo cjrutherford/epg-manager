@@ -14,6 +14,7 @@ export interface PlaylistItemInput {
   name: string;
   url: string;
   tvgId: string;
+  tvgName?: string;
   tvgLogo: string;
   groupTitle: string;
 }
@@ -22,6 +23,7 @@ export interface PlaylistChannelRow {
   id: string;
   name: string;
   tvg_id: string;
+  tvg_name?: string;
   tvg_logo: string;
   group_title: string;
   url: string;
@@ -136,6 +138,7 @@ export function createPlaylistChannelRecord(
       id: finalId,
       name: item.name || 'Unknown Channel',
       tvg_id: item.tvgId || '',
+      tvg_name: item.tvgName,
       tvg_logo: item.tvgLogo || '',
       group_title: item.groupTitle || '',
       url: item.url,

@@ -13,6 +13,7 @@ jest.mock('../../db', () => ({
 // The grab itself is not under test here; the accounting is.
 jest.mock('../grabber', () => ({
   grabSiteBatch: jest.fn().mockResolvedValue([]),
+  recordChannelGrabResult: jest.fn().mockResolvedValue(false),
   cancelAllGrabProcesses: jest.fn()
 }));
 jest.mock('../metadata', () => ({
@@ -25,6 +26,7 @@ jest.mock('../../events', () => ({
   eventBus: { emit: jest.fn(), on: jest.fn(), off: jest.fn() }
 }));
 
+import { grabSiteBatch, recordChannelGrabResult } from '../grabber';
 import { PipelineQueue } from '../pipeline';
 
 /**
@@ -116,4 +118,67 @@ describe('grab accounting', () => {
     expect(stats.totalToGrab).toBe(2);
     expect(stats.totalToGrab).toBeLessThan(3);
   });
+});
+
+describe('guide recovery', () => {
+  const sites = ['primary', 'primary', 'backup'].map(site => ({
+    xmltv_id: 'a', site, site_id: site, lang: 'en'
+  }));
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockExecute.mockReset().mockResolvedValue({rows: []});
+    mockExecute.mockResolvedValueOnce({rows: sites});
+  });
+
+  it.each(['empty', 'throw', 'partial'])('recovers from %s and records only one outcome', async mode => {
+    const grab = grabSiteBatch as jest.Mock;
+    if (mode === 'throw') grab.mockRejectedValueOnce(new Error('timeout'));
+    else grab.mockResolvedValueOnce([{xmltvId:'a', success: mode === 'partial', missingDates: ['2026-12-16']}]);
+    grab.mockResolvedValueOnce([{xmltvId:'a', success:true, programCount: 9}]);
+    const queue = new PipelineQueue('2', false, true);
+    await queue.enqueueMatched(['a','a']);
+    await queue.setMatchingComplete(1,1);
+    await queue.waitForCompletion();
+    expect(grab.mock.calls.map(c => c[0])).toEqual(['primary','backup']);
+    if (mode === 'partial') expect(grab.mock.calls[1][1][0].dates).toEqual(['2026-12-16']);
+    expect(queue.getGrabStats()).toMatchObject({successful:1,failed:0,completed:1,attempts:2,programs:9});
+    expect(recordChannelGrabResult).toHaveBeenCalledTimes(1);
+    expect(recordChannelGrabResult).toHaveBeenCalledWith('a',true);
+  });
+
+  it('exhausts distinct sites once and records one failure', async () => {
+    const queue = new PipelineQueue('2', false, true);
+    await queue.enqueueMatched(['a']);
+    await queue.setMatchingComplete(1,1);
+    await queue.waitForCompletion();
+    expect(queue.getGrabStats()).toMatchObject({completed:1,failed:1,attempts:2});
+    expect(recordChannelGrabResult).toHaveBeenCalledTimes(1);
+    expect(recordChannelGrabResult).toHaveBeenCalledWith('a',false);
+  });
+
+  it('does not retry after cancellation', async () => {
+    const queue = new PipelineQueue('2', false, true);
+    (grabSiteBatch as jest.Mock).mockImplementationOnce(async () => { queue.cancel(); return []; });
+    await queue.enqueueMatched(['a']);
+    await queue.waitForCompletion();
+    expect(grabSiteBatch).toHaveBeenCalledTimes(1);
+    expect(recordChannelGrabResult).not.toHaveBeenCalled();
+  });
+});
+
+it('prefers the local market, keeps alternate feed IDs on one site and avoids cooling sites', async () => {
+  jest.clearAllMocks();
+  const row = (site:string, site_id:string) => ({site,site_id,xmltv_id:'news.us@SD'});
+  mockExecute.mockReset().mockResolvedValue({rows:[]}).mockResolvedValueOnce({rows:[
+    {...row('offline','a'), failure_count:3,last_attempt:Date.now()},
+    row('guide','Plex/ca#1'),row('guide','Plex/us#2'),row('guide','Plex/us#2')
+  ]});
+  const grab = grabSiteBatch as jest.Mock;
+  grab.mockResolvedValueOnce([]).mockResolvedValueOnce([{xmltvId:'news.us@SD', success:true}]);
+  const queue = new PipelineQueue('1',false,true);
+  await queue.enqueueMatched(['news.us@SD']);
+  await queue.setMatchingComplete(1,1);
+  await queue.waitForCompletion();
+  expect(grab.mock.calls.map(c=>c[1][0].site_id)).toEqual(['Plex/us#2','Plex/ca#1']);
+  expect(queue.getGrabStats()).toMatchObject({completed:1,successful:1,attempts:2});
 });

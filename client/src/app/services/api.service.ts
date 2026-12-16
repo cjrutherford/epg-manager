@@ -374,6 +374,10 @@ export class ApiService {
         return this.http.post('/api/epg-sources/sync', {});
     }
 
+    retryGuide(channel_id: string): Observable<any> {
+        return this.http.post('/api/grab/retry', { channel_id });
+    }
+
     getMatchAnalysis(): Observable<any> {
         return this.http.get<any>('/api/match/analysis');
     }

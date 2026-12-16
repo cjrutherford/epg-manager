@@ -13,6 +13,8 @@
  * touching anyone else's.
  */
 
+import type { InStatement } from '@libsql/client';
+import { guideTime } from '../../guide-refresh';
 import * as sax from 'sax';
 import { Readable } from 'stream';
 import { db } from '../../../db';
@@ -308,24 +310,34 @@ export async function persistProgrammes(
     channels: XmltvChannel[],
     programmes: ProgrammeRow[]
 ): Promise<{ channels: number; programmes: number }> {
-    await db.execute({ sql: 'DELETE FROM epg_programs WHERE source = ?', args: [sourceKey] });
-    await db.execute({ sql: 'DELETE FROM epg_channels WHERE source = ?', args: [sourceKey] });
-
+    const slots = new Map<string, ProgrammeRow>();
+    for (const p of programmes) {
+        const start = parseXmltvTime(p.start);
+        const stop = parseXmltvTime(p.stop);
+        if (!p.channelId || !p.title?.trim() || start == null || stop == null || stop <= start) continue;
+        slots.set(JSON.stringify([p.channelId, start]), { ...p, start: guideTime(start), stop: guideTime(stop) });
+    }
+    programmes = [...slots.values()];
+    const statements: InStatement[] = [];
     const CHUNK = 250;
 
     for (let i = 0; i < channels.length; i += CHUNK) {
         const chunk = channels.slice(i, i + CHUNK);
         const placeholders = chunk.map(() => '(?, ?, ?, ?)').join(',');
-        await db.execute({
-            sql: `INSERT OR IGNORE INTO epg_channels (id, source, display_name, icon) VALUES ${placeholders}`,
+        statements.push({
+            sql: `INSERT OR REPLACE INTO epg_channels (id, source, display_name, icon) VALUES ${placeholders}`,
             args: chunk.flatMap(c => [c.id, sourceKey, c.displayName || c.id, c.icon || ''])
         });
     }
 
     for (let i = 0; i < programmes.length; i += CHUNK) {
         const chunk = programmes.slice(i, i + CHUNK);
+        statements.push({
+            sql: `DELETE FROM epg_programs WHERE source = ? AND (channel_id, start) IN (VALUES ${chunk.map(() => '(?, ?)')})`,
+            args: [sourceKey, ...chunk.flatMap(p => [p.channelId, p.start])]
+        });
         const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(',');
-        await db.execute({
+        statements.push({
             sql: `INSERT INTO epg_programs
                     (channel_id, source, start, stop, title, desc, sub_title, episode_num, category, rating, icon)
                   VALUES ${placeholders}`,
@@ -337,5 +349,6 @@ export async function persistProgrammes(
         });
     }
 
+    if (statements.length) await db.batch(statements, 'write');
     return { channels: channels.length, programmes: programmes.length };
 }

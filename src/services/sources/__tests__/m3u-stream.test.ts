@@ -152,6 +152,7 @@ describe('equivalence with iptv-playlist-parser', () => {
         name: library[i].name,
         url: library[i].url,
         tvgId: library[i].tvgId,
+        tvgName: library[i].tvgName,
         tvgLogo: library[i].tvgLogo,
         groupTitle: library[i].groupTitle,
         lang: streamed[i].lang
@@ -176,4 +177,9 @@ describe('equivalence with iptv-playlist-parser', () => {
     expect(streamed.map(r => r.tvgId)).toEqual(library.map(r => r.tvgId));
     expect(streamed.map(r => r.groupTitle)).toEqual(library.map(r => r.groupTitle));
   });
+});
+
+it('keeps the tvg-name alias even with a separate stream title', async () => {
+  const rows = await collect(parseM3UText('#EXTINF:-1 tvg-name="BBC One",Provider 42\nhttp://s/42\n'));
+  expect(rows[0]).toMatchObject({name:'Provider 42', tvgName:'BBC One'});
 });

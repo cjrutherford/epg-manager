@@ -1,11 +1,11 @@
 <div class="diagnostics-page">
-    <app-page-header title="Guide &amp; matching" subtitle="How well your channels line up with the guide, and where matches need help.">
-        <button class="btn btn-primary" (click)="loadAll()">
+    <app-page-header title="Guide &amp; matching" subtitle="Review channel links, missing listings and provider health.">
+        <button class="btn btn-secondary" [disabled]="loading" (click)="loadAll()">
             <lucide-icon name="refresh-cw" class="icon"></lucide-icon> Refresh
         </button>
     </app-page-header>
 
-    @if (loading) {
+    @if (loading && !analysis) {
     <app-skeleton [rows]="6" label="Loading guide diagnostics"></app-skeleton>
     } @else if (loadError) {
 <app-state tone="error" title="Could not load the diagnostics" [message]="loadError">
@@ -13,43 +13,40 @@
     </app-state>
     } @else {
 
-    <!-- Summary Metrics -->
-    <div class="stat-grid">
-        <app-stat tone="primary" [value]="analysis?.metrics?.total || 0" label="Playlist channels"></app-stat>
-        <app-stat tone="success" [value]="analysis?.metrics?.matched || 0" label="Matched to guide"></app-stat>
-        <app-stat tone="warning" [value]="(analysis?.metrics?.match_rate || 0) + '%'" label="Match rate"></app-stat>
-        <app-stat tone="danger" [value]="analysis?.metrics?.unmatched || 0" label="Unmatched streams"></app-stat>
-    </div>
-
     <!-- Tab Navigation -->
     <div class="tab-nav">
-        <button class="tab-btn" [class.active]="activeTab === 'matches'" (click)="activeTab = 'matches'">
+        <button class="tab-btn" [class.active]="activeTab === 'matches'" [attr.aria-pressed]="activeTab === 'matches'" (click)="selectView(filterStatus, 'matches')">
             <lucide-icon name="link-2" class="icon"></lucide-icon> Channel matching
         </button>
-        <button class="tab-btn" [class.active]="activeTab === 'sources'" (click)="activeTab = 'sources'">
+        <button class="tab-btn" [class.active]="activeTab === 'sources'" [attr.aria-pressed]="activeTab === 'sources'" (click)="selectView(filterStatus, 'sources')">
             <lucide-icon name="satellite" class="icon"></lucide-icon> Source reliability
         </button>
     </div>
 
     <!-- TAB 1: MATCH ANALYZER -->
     @if (activeTab === 'matches') {
+    <div class="stat-grid" role="group" aria-label="Filter channels">
+        @for (filter of filters; track filter.key) {
+        <app-stat [tone]="filter.tone" [value]="counts[filter.key]" [label]="filter.label"
+            [interactive]="true" [pressed]="filterStatus === filter.key" [active]="filterStatus === filter.key"
+            (pressedChange)="selectView(filter.key)"></app-stat>
+        }
+    </div>
     <div class="glass-card table-wrapper">
         <div class="filter-bar">
             <div class="search-box">
-                <lucide-icon name="search" class="search-icon"></lucide-icon>
-                <input type="text" [(ngModel)]="searchQuery" aria-label="Search channels, guide IDs or match type" placeholder="Search channels, guide IDs or match type…">
+                <lucide-icon name="search" class="search-icon" aria-hidden="true"></lucide-icon>
+                <input type="search" [(ngModel)]="searchQuery" (ngModelChange)="updateRows()"
+                    aria-label="Search channels, guide IDs or match type" placeholder="Search channels, guide IDs or match type…">
             </div>
-            
-            <div class="status-filters">
-                <button class="filter-btn" [class.active]="filterStatus === 'all'" (click)="filterStatus = 'all'">
-                    All ({{ analysis?.metrics?.total || 0 }})
-                </button>
-                <button class="filter-btn" [class.active]="filterStatus === 'matched'" (click)="filterStatus = 'matched'">
-                    Matched ({{ analysis?.metrics?.matched || 0 }})
-                </button>
-                <button class="filter-btn" [class.active]="filterStatus === 'unmatched'" (click)="filterStatus = 'unmatched'">
-                    Unmatched ({{ analysis?.metrics?.unmatched || 0 }})
-                </button>
+            <label class="enabled-filter"><input type="checkbox" [(ngModel)]="enabledOnly"
+                (ngModelChange)="selectView(filterStatus)"> Enabled only</label>
+            <div class="page-controls">
+                <span role="status">{{ resultCount ? page * pageSize + 1 : 0 }}–{{ page * pageSize + pageRows.length }} of {{ resultCount }}</span>
+                @if (resultCount > pageSize) {
+                <button class="btn btn-secondary small-btn" [disabled]="!page" (click)="updateRows(page - 1)">Previous</button>
+                <button class="btn btn-secondary small-btn" [disabled]="(page + 1) * pageSize >= resultCount" (click)="updateRows(page + 1)">Next</button>
+                }
             </div>
         </div>
 
@@ -57,24 +54,33 @@
             <table class="data-table">
                 <thead>
                     <tr>
-                        <th>Channel Stream Name</th>
-                        <th>Guide ID</th>
+                        <th>Channel</th>
+                        <th>Guide &amp; coverage</th>
                         <th>Match type</th>
                         <th class="actions-col">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
-                    @for (ch of filteredChannels; track ch.id) {
+                    @for (ch of pageRows; track ch.id) {
                     <tr>
                         <td data-label="Channel">
                             <div class="channel-info-cell">
                                 <strong class="channel-name">{{ ch.name }}</strong>
-                                <span class="channel-group">{{ ch.group || 'Uncategorized' }}</span>
+                                <span class="channel-group">{{ ch.group || 'Uncategorized' }}{{ ch.enabled ? '' : ' · Disabled' }}</span>
                             </div>
                         </td>
-                        <td data-label="Guide ID">
+                        <td data-label="Guide">
                             @if (ch.matched_epg_id) {
+                            <div class="guide-detail">
                             <code class="epg-id-badge">{{ ch.matched_epg_id }}</code>
+                            <div class="coverage" [class.coverage-good]="ch.coverage?.complete && !ch.failed" [class.coverage-failed]="ch.failed">
+                                @if (ch.failed) { Refresh failed · }
+                                @if (ch.coverage?.complete) { Full coverage }
+                                @else if (ch.coverage?.current) { On now · gaps ahead }
+                                @else { No current listing }
+                                @if (ch.last_refresh) { <div class="channel-group">Last grab {{ ch.last_refresh | date:'short' }}</div> }
+                            </div>
+                            </div>
                             } @else {
                             <span class="unmatched-label"><lucide-icon name="alert-triangle" class="icon"></lucide-icon> No match</span>
                             }
@@ -85,22 +91,34 @@
                                 {{ ch.match_type || 'Auto Matched' }}
                             </span>
                             } @else {
-                            <span class="text-muted">—</span>
+                            <span class="channel-group">{{ ch.match_type || 'No candidate' }}</span>
                             }
                         </td>
                         <td data-label="Actions">
                             <div class="actions-cell">
+                                @if (ch.matched_epg_id && (ch.failed || !ch.coverage?.complete)) {
+                                    @if (ch.can_grab) {
+                                        <button class="btn btn-secondary small-btn" [disabled]="!!retrying" (click)="retryGuide(ch)">
+                                            {{ retrying === ch.id ? 'Retrying…' : 'Retry guide' }}
+                                        </button>
+                                    } @else {
+                                        <a class="source-link" href="/admin/sources">Check sources</a>
+                                    }
+                                }
                                 <button class="btn btn-secondary small-btn" (click)="openRematchModal(ch)">Rematch</button>
                                 @if (ch.matched_epg_id) {
-                                <button class="btn btn-secondary small-btn btn-danger-text" (click)="clearChannelMatch(ch)">Clear</button>
+                                <button class="clear-match" (click)="clearChannelMatch(ch)" [attr.aria-label]="'Clear match for ' + ch.name">Clear</button>
                                 }
                             </div>
                         </td>
                     </tr>
                     }
-                    @if (filteredChannels.length === 0) {
+                    @if (pageRows.length === 0) {
                     <tr>
-                        <td colspan="4" class="empty-table-row">No channels match the active filters or search query.</td>
+                        <td colspan="4" class="empty-table-row">
+                            {{ filterStatus === 'gaps' && !searchQuery ? 'No guide gaps for the matched channels in this view.' : 'No channels match this view.' }}
+                            <button class="btn btn-secondary small-btn" (click)="clearFilters()">Show all channels</button>
+                        </td>
                     </tr>
                     }
                 </tbody>
@@ -243,12 +261,16 @@
     @if (showRematchModal) {
     <app-modal title="Rematch this channel" titleId="diagnostics-modal-title" (closed)="showRematchModal = false">
             <p class="modal-intro">
-                Rematching the guide source for: <strong>{{ selectedChannel?.name }}</strong>
+                <strong>{{ selectedChannel?.name }}</strong>
+                @if (selectedChannel?.matched_epg_id) {
+                    · Linked to <code>{{ selectedChannel.matched_epg_id }}</code>
+                }
+                <br>{{ selectedChannel?.match_type || 'No automatic match' }}
             </p>
 
             <div class="search-box-row">
-                <input type="text" class="themed-input" [(ngModel)]="rematchQuery" (keyup.enter)="searchRematchEpg()" placeholder="Search guide channels by name or ID…">
-                <button class="btn btn-primary" (click)="searchRematchEpg()" [disabled]="rematchLoading">
+                <input type="search" aria-label="Search guide channels by name or ID" class="themed-input" [(ngModel)]="rematchQuery" (ngModelChange)="onQueryChanged()" (keyup.enter)="searchRematchEpg()" placeholder="Search guide channels by name or ID…">
+                <button class="btn btn-primary" (click)="searchRematchEpg()" [disabled]="rematchLoading || rematchQuery.trim().length < 2" aria-label="Search guide channels">
                     @if (rematchLoading) {
                     <span class="spinner-sm"></span>
                     } @else {
@@ -265,15 +287,21 @@
                 </div>
                 } @else {
                 @for (res of rematchResults; track res.id) {
-                <div class="rematch-result-item" (click)="selectRematchEpg(res)">
+                <div class="rematch-result-item">
                     <div class="result-details">
-                        <strong class="result-name">{{ res.name }}</strong>
-                        <span class="result-meta">ID: <code>{{ res.id }}</code> • Site: {{ res.site }}</span>
+                        <strong class="result-name">{{ res.display_name || res.name }}</strong>
+                        <span class="result-meta"><code>{{ res.id }}</code> · {{ res.site }}</span>
                     </div>
-                    <button class="btn btn-secondary small-btn">Link channel</button>
+                    <button class="btn btn-secondary small-btn" [disabled]="!!linkingId" (click)="selectRematchEpg(res)">
+                        {{ linkingId === res.id ? 'Linking…' : 'Link channel' }}
+                    </button>
                 </div>
                 }
-                @if (rematchResults.length === 0 && rematchQuery) {
+                @if (rematchQuery.trim().length < 2) {
+                <div class="no-results-msg">Enter at least two characters.</div>
+                } @else if (queryChanged) {
+                <div class="no-results-msg">Press Enter or select Search to find guide channels.</div>
+                } @else if (rematchResults.length === 0) {
                 <div class="no-results-msg">No matching guide channels found. Try adjusting your search.</div>
                 }
                 }

@@ -29,3 +29,33 @@ export function prioritizeGrabSites<T extends string>(sites: T[]): T[] {
     return left.localeCompare(right);
   });
 }
+
+export const SITE_FAILURE_LIMIT = 3;
+export const SITE_COOLDOWN_MS = 20 * 60 * 60 * 1000;
+
+export function siteCoolingDown(failures: number, lastAttempt: number, now = Date.now()) {
+  return failures >= SITE_FAILURE_LIMIT && now - lastAttempt < SITE_COOLDOWN_MS;
+}
+
+// A site can publish several independent feeds for the same guide ID.
+// Prefer a different provider for failover, then other mappings on the same site.
+export function rankMappings<T extends { site: string; site_id: string }>(rows: T[], country: string) {
+  const market = (row: T) => {
+    const region = /\/([a-z]{2})#/i.exec(row.site_id)?.[1]?.toUpperCase();
+    return !country || !region ? 1 : region === country ? 0 : 2;
+  };
+  const primary = new Map<string, T>();
+  const seen = new Set<string>();
+  const extra: T[] = [];
+  for (const row of rows) {
+    const key = JSON.stringify([row.site, row.site_id]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const current = primary.get(row.site);
+    if (!current || market(row) < market(current)) {
+      if (current) extra.push(current);
+      primary.set(row.site, row);
+    } else extra.push(row);
+  }
+  return [...primary.values(), ...extra].slice(0, 3);
+}

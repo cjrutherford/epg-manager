@@ -18,6 +18,7 @@ export interface ChannelRow {
     name: string;
     url: string;
     tvgId: string;
+    tvgName?: string;
     tvgLogo: string;
     groupTitle: string;
     lang?: string;

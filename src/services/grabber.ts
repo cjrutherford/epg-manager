@@ -1,7 +1,7 @@
 import './patch-axios';
 import { db, DB_DIR } from '../db';
 import { fork } from 'child_process';
-import { emitLog, emitProgress, emitProgressComplete } from '../events';
+import { emitLog } from '../events';
 import * as fs from 'fs';
 import * as path from 'path';
 import { EPGGrabber, Channel as GrabberChannel } from 'epg-grabber';
@@ -10,19 +10,14 @@ import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import { pathToFileURL } from 'url';
 import { formatMemorySnapshot } from './memory';
-import { getGrabBatchSizeForSite, prioritizeGrabSites } from './pipeline-utils';
+import { guideLookupIds } from './guide-matching';
+import { guideCoverage, storeGrabDay } from './guide-refresh';
+import { SITE_COOLDOWN_MS, siteCoolingDown } from './pipeline-utils';
 
 dayjs.extend(utc);
 
 const REPO_DIR = path.join(DB_DIR, 'iptv-org-epg');
-const MAX_FAILURES_BEFORE_SKIP = 3; // Skip site after 3 consecutive failures
-const RETRY_INTERVAL_MS = 20 * 60 * 60 * 1000; // 20 hours
 const MAX_CHANNEL_FAILURES_BEFORE_DISABLE = 5; // Auto-disable channel after 5 consecutive failures
-
-interface ChannelSiteInfo {
-    xmltv_id: string;
-    sites: Array<{ site: string; site_id: string; lang: string }>;
-}
 
 interface SkipInfo {
     shouldSkip: boolean;
@@ -45,12 +40,9 @@ async function shouldSkipSiteInfo(site: string): Promise<SkipInfo> {
     const lastAttempt = Number(row.last_attempt) || 0;
     const now = Date.now();
 
-    if (failureCount >= MAX_FAILURES_BEFORE_SKIP) {
-        const timeSinceLastAttempt = now - lastAttempt;
-        if (timeSinceLastAttempt < RETRY_INTERVAL_MS) {
-            const retryInMin = Math.ceil((RETRY_INTERVAL_MS - timeSinceLastAttempt) / 60000);
-            return { shouldSkip: true, failureCount, retryInMin };
-        }
+    if (siteCoolingDown(failureCount, lastAttempt, now)) {
+        const retryInMin = Math.ceil((SITE_COOLDOWN_MS - (now - lastAttempt)) / 60000);
+        return { shouldSkip: true, failureCount, retryInMin };
     }
 
     return { shouldSkip: false, failureCount, retryInMin: 0 };
@@ -87,7 +79,7 @@ async function recordSiteAttempt(site: string, success: boolean) {
  * Track channel-level grab results and auto-disable channels with consistent failures.
  * Returns true if the channel was auto-disabled.
  */
-async function recordChannelGrabResult(xmltvId: string, success: boolean): Promise<boolean> {
+export async function recordChannelGrabResult(xmltvId: string, success: boolean): Promise<boolean> {
     const now = Date.now();
 
     if (success) {
@@ -196,187 +188,6 @@ export async function reEnableChannels(xmltvIds: string[]): Promise<number> {
     return xmltvIds.length;
 }
 
-export async function grabMissingChannels(xmltvIds: string[], force = false) {
-    if (xmltvIds.length === 0) return;
-
-    // Get epg_days from settings
-    const daysResult = await db.execute("SELECT value FROM settings WHERE key = 'epg_days'");
-    const epgDays = daysResult.rows.length > 0 ? String(daysResult.rows[0].value) : '2';
-
-    emitLog(`Starting failover EPG grab for ${xmltvIds.length} channels (${epgDays} days)...`, "info");
-    emitLog(formatMemorySnapshot('grab missing start', process.memoryUsage(), { channels: xmltvIds.length, epgDays, force }), 'info');
-    emitProgress(`Mapping sites for EPG grab...`, 0, xmltvIds.length, 'grab');
-
-    // Fetch ALL available sites for each channel (no GROUP BY)
-    const channelSites = new Map<string, { site: string; site_id: string; lang: string }[]>();
-    
-    // Process in chunks to avoid SQLite limits
-    const chunkSize = 500;
-    for (let i = 0; i < xmltvIds.length; i += chunkSize) {
-        const chunk = xmltvIds.slice(i, i + chunkSize);
-        const placeholders = chunk.map(() => '?').join(',');
-        const res = await db.execute({
-            sql: `
-                SELECT esc.xmltv_id, esc.site, esc.site_id, esc.lang
-                FROM epg_source_channels esc
-                JOIN sources es ON es.key = esc.source_key
-                WHERE esc.xmltv_id IN (${placeholders})
-                AND es.enabled = 1
-                AND es.grab_capable = 1
-                AND esc.site IS NOT NULL
-                AND esc.site_id IS NOT NULL
-            `,
-            args: chunk
-        });
-        
-        const seenSiteRows = new Set<string>();
-        for (let row of res.rows) {
-            const xmltvId = String(row.xmltv_id);
-            const siteKey = `${xmltvId}|${row.site}|${row.site_id}`;
-            if (seenSiteRows.has(siteKey)) continue;
-            seenSiteRows.add(siteKey);
-            if (!channelSites.has(xmltvId)) channelSites.set(xmltvId, []);
-            channelSites.get(xmltvId)!.push({
-                site: String(row.site),
-                site_id: String(row.site_id),
-                lang: String(row.lang || 'en')
-            });
-        }
-    }
-
-    // Load channel site performance stats to rank sites
-    const statsRes = await db.execute("SELECT xmltv_id, site, success_count, failure_count, last_program_count FROM channel_site_status");
-    const statsMap = new Map<string, { success_count: number; failure_count: number; last_program_count: number }>();
-    for (const r of statsRes.rows) {
-        statsMap.set(`${r.xmltv_id}|${r.site}`, {
-            success_count: Number(r.success_count) || 0,
-            failure_count: Number(r.failure_count) || 0,
-            last_program_count: Number(r.last_program_count) || 0
-        });
-    }
-
-    // Rank available sites for each channel
-    for (const [xmltvId, sites] of channelSites.entries()) {
-        const ranked = [...sites].sort((a, b) => {
-            const statsA = statsMap.get(`${xmltvId}|${a.site}`) || { success_count: 0, failure_count: 0, last_program_count: 0 };
-            const statsB = statsMap.get(`${xmltvId}|${b.site}`) || { success_count: 0, failure_count: 0, last_program_count: 0 };
-
-            const totalA = statsA.success_count + statsA.failure_count;
-            const totalB = statsB.success_count + statsB.failure_count;
-
-            const rateA = totalA > 0 ? statsA.success_count / totalA : 0.5;
-            const rateB = totalB > 0 ? statsB.success_count / totalB : 0.5;
-
-            if (rateA !== rateB) return rateB - rateA;
-            if (statsA.last_program_count !== statsB.last_program_count) return statsB.last_program_count - statsA.last_program_count;
-            return 0;
-        });
-        channelSites.set(xmltvId, ranked);
-    }
-
-    const grabbedSuccessful = new Set<string>();
-    const channelSiteAttempts = new Map<string, number>(); // Tracks the index of the site to try next
-    
-    let round = 1;
-    const MAX_ROUNDS = 3;
-    let completedCount = 0;
-    let successfulCount = 0;
-    let failedCount = 0;
-
-    const CONCURRENCY_LIMIT = 2;
-
-    emitProgress(`Grabbing EPG: 0/${xmltvIds.length}`, 0, xmltvIds.length, 'grab');
-
-    while (round <= MAX_ROUNDS) {
-        // Step 1: Assign active/remaining channels to their next best site
-        const siteMap = new Map<string, { xmltvId: string; site_id: string; lang: string }[]>();
-        let activeChannelsInRound = 0;
-
-        for (const xmltvId of xmltvIds) {
-            if (grabbedSuccessful.has(xmltvId)) continue;
-
-            const sites = channelSites.get(xmltvId) || [];
-            const attemptIdx = channelSiteAttempts.get(xmltvId) || 0;
-
-            if (attemptIdx < sites.length) {
-                const siteInfo = sites[attemptIdx];
-                if (!siteMap.has(siteInfo.site)) siteMap.set(siteInfo.site, []);
-                siteMap.get(siteInfo.site)!.push({
-                    xmltvId,
-                    site_id: siteInfo.site_id,
-                    lang: siteInfo.lang
-                });
-                activeChannelsInRound++;
-            }
-        }
-
-        if (activeChannelsInRound === 0) {
-            emitLog(`No active channels remaining to grab in round ${round}. Ending grab process.`, 'info');
-            break;
-        }
-
-        emitLog(`[Failover] Starting Grab Round ${round}. Queueing ${activeChannelsInRound} channels across ${siteMap.size} sites.`, 'info');
-
-        const activePromises = new Set<Promise<void>>();
-        const orderedSites = prioritizeGrabSites(Array.from(siteMap.keys()));
-        const siteEntries = orderedSites.map((site) => [site, siteMap.get(site)!] as [string, { xmltvId: string; site_id: string; lang: string }[]]);
-        let index = 0;
-
-        while (index < siteEntries.length || activePromises.size > 0) {
-            while (activePromises.size < CONCURRENCY_LIMIT && index < siteEntries.length) {
-                const [site, channels] = siteEntries[index++];
-                const BATCH_SIZE = getGrabBatchSizeForSite(site);
-
-                for (let j = 0; j < channels.length; j += BATCH_SIZE) {
-                    const batch = channels.slice(j, j + BATCH_SIZE);
-                    const p = grabSiteBatch(site, batch, epgDays, force).then(results => {
-                        for (const res of results) {
-                            // Increment attempt count for this channel
-                            const currentAttempt = channelSiteAttempts.get(res.xmltvId) || 0;
-                            channelSiteAttempts.set(res.xmltvId, currentAttempt + 1);
-
-                            if (res.success) {
-                                if (!grabbedSuccessful.has(res.xmltvId)) {
-                                    grabbedSuccessful.add(res.xmltvId);
-                                    successfulCount++;
-                                    completedCount++;
-                                }
-                            }
-                        }
-                        emitProgress(`Grabbing: ${completedCount}/${xmltvIds.length} (${successfulCount} ok)`, completedCount, xmltvIds.length, 'grab');
-                    }).catch(err => {
-                        emitLog(`Batch grab for site ${site} failed: ${err.message}`, 'warning');
-                        // Increment attempt count for all channels in the failed batch
-                        for (const c of batch) {
-                            const currentAttempt = channelSiteAttempts.get(c.xmltvId) || 0;
-                            channelSiteAttempts.set(c.xmltvId, currentAttempt + 1);
-                        }
-                    });
-
-                    activePromises.add(p);
-                    p.finally(() => activePromises.delete(p));
-                }
-            }
-            if (activePromises.size > 0) {
-                await Promise.race(activePromises);
-            }
-        }
-
-        round++;
-    }
-
-    // Identify final failed channels (those not in grabbedSuccessful)
-    const finalFailed = xmltvIds.filter(id => !grabbedSuccessful.has(id));
-    failedCount = finalFailed.length;
-
-    // Hint GC to reclaim site config modules and XML parse buffers
-    if (global.gc) { try { global.gc(); } catch (_) {} }
-
-    emitLog(formatMemorySnapshot('grab missing complete', process.memoryUsage(), { successful: successfulCount, failed: failedCount, sites: channelSites.size }), 'info');
-    emitLog(`EPG grab complete: ${successfulCount} ok, ${failedCount} failed.`, "success");
-    emitProgressComplete('grab', `Complete: ${successfulCount} ok, ${failedCount} failed`, xmltvIds.length);
-}
-
 const defaultConfig = {
   output: 'guide.xml',
   days: 1,
@@ -402,7 +213,18 @@ const defaultConfig = {
   }
 };
 
+export interface GrabRequest {
+    xmltvId: string;
+    site_id: string;
+    lang: string;
+    dates?: string[];
+    fillGaps?: boolean;
+}
+
 export interface BatchGrabResult {
+    programCount?: number;
+    missingDates?: string[];
+    skipped?: boolean;
     xmltvId: string;
     success: boolean;
 }
@@ -423,7 +245,7 @@ export function cancelAllGrabProcesses() {
  */
 export async function grabSiteBatch(
     site: string, 
-    channels: { xmltvId: string; site_id: string; lang: string }[], 
+    channels: GrabRequest[],
     epgDays: string,
     force = false
 ): Promise<BatchGrabResult[]> {
@@ -498,7 +320,7 @@ export async function grabSiteBatch(
  */
 export async function grabSiteBatchInProcess(
     site: string, 
-    channels: { xmltvId: string; site_id: string; lang: string }[], 
+    channels: GrabRequest[],
     epgDays: string,
     force = false
 ): Promise<BatchGrabResult[]> {
@@ -517,6 +339,7 @@ export async function grabSiteBatchInProcess(
         if (skipInfo.shouldSkip) {
             const duration = Date.now() - startTime;
             for (let res of results) {
+                res.skipped = true;
                 await recordGrabLog(res.xmltvId, site, false, `Site skipped due to ${skipInfo.failureCount} recent consecutive failures`, 0, duration);
             }
             emitLog(`Site ${site} skipped due to ${skipInfo.failureCount} recent consecutive failures. Will retry in ${skipInfo.retryInMin} minutes.`, "warning");
@@ -546,24 +369,16 @@ export async function grabSiteBatchInProcess(
 
         const grabber = new EPGGrabber(config);
         const days = parseInt(epgDays, 10) || 1;
-        const currDate = dayjs.utc();
+        const currDate = dayjs.utc().startOf('day');
         const dates = Array.from({ length: days }, (_, day) => currDate.add(day, 'd'));
-
-        const xmltvIds = channels.map(c => c.xmltvId);
-        
-        // Delete existing programs for these channels from iptv-org source
-        for (let i = 0; i < xmltvIds.length; i += 200) {
-            const chunk = xmltvIds.slice(i, i + 200);
-            await db.execute({
-                sql: `DELETE FROM epg_programs WHERE channel_id IN (${chunk.map(() => '?').join(',')}) AND source LIKE '%iptv-org%'`,
-                args: chunk
-            });
-        }
 
         const programCounts: Record<string, number> = {};
         let anySuccess = false;
 
-        for (const c of channels) {
+        for (const [index, c] of channels.entries()) {
+            const channelStart = Date.now();
+            const missingDates: string[] = [];
+            results[index].missingDates = missingDates;
             const grabberChannel = new GrabberChannel({
                 site: site,
                 site_id: c.site_id,
@@ -580,7 +395,8 @@ export async function grabSiteBatchInProcess(
 
             // Flush each day's programs to DB immediately — never accumulate
             // all days in memory at once, which caused heap OOM on large sites.
-            for (const date of dates) {
+            const requested = c.dates?.map(d => dayjs.utc(d)) ?? dates;
+            for (const date of requested) {
                 let datePrograms: any[] = [];
                 try {
                     datePrograms = await grabber.grab(grabberChannel, date, config) || [];
@@ -588,44 +404,31 @@ export async function grabSiteBatchInProcess(
                     emitLog(`Failed to grab ${c.xmltvId} for date ${date.format('YYYY-MM-DD')}: ${err.message}`, "warning");
                 }
 
-                if (datePrograms.length > 0) {
-                    const batchArgs: any[] = [];
-                    for (const prog of datePrograms) {
-                        batchArgs.push([
-                            c.xmltvId,
-                            `iptv-org:${site}`,
-                            dayjs(prog.start).utc().format('YYYYMMDDHHmmss ZZ'),
-                            dayjs(prog.stop).utc().format('YYYYMMDDHHmmss ZZ'),
-                            prog.titles?.[0]?.value || '',
-                            prog.descriptions?.[0]?.value || '',
-                            prog.subTitles?.[0]?.value || '',
-                            prog.episodeNumbers?.[0]?.value || '',
-                            prog.categories?.map((cat: any) => cat.value).join(', ') || '',
-                            prog.ratings?.[0]?.value || '',
-                            prog.icons?.[0]?.src || ''
-                        ]);
-                    }
-                    // Flush this day's data to DB immediately and let GC reclaim it
-                    const placeholders = batchArgs.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(',');
-                    await db.execute('BEGIN TRANSACTION');
-                    await db.execute({
-                        sql: `INSERT INTO epg_programs (channel_id, source, start, stop, title, desc, sub_title, episode_num, category, rating, icon) VALUES ${placeholders}`,
-                        args: batchArgs.flat()
-                    });
-                    await db.execute('COMMIT');
-                    totalForChannel += datePrograms.length;
-                    // Allow datePrograms to be GC'd before next iteration
-                    datePrograms = [];
+                try {
+                    const day = await storeGrabDay(db, c.xmltvId, site, date, datePrograms, c.fillGaps, Date.now(), requested);
+                    totalForChannel += day.written;
+                    if (!day.complete) missingDates.push(date.format('YYYY-MM-DD'));
+                } catch (error: any) {
+                    missingDates.push(date.format('YYYY-MM-DD'));
+                    emitLog('Failed to store guide for ' + c.xmltvId + ': ' + error.message, 'warning');
                 }
             }
 
+            // A later provider page can complete the preceding UTC day.
+            for (let i = missingDates.length - 1; totalForChannel > 0 && i >= 0; i--) {
+                const start = dayjs.utc(missingDates[i]).valueOf();
+                if (start >= requested[requested.length - 1].valueOf()) continue;
+                const coverage = await guideCoverage(db, [c.xmltvId], 1, Math.max(Date.now(), start));
+                if (coverage.get(c.xmltvId)?.complete) missingDates.splice(i, 1);
+            }
             if (totalForChannel > 0) {
                 programCounts[c.xmltvId] = totalForChannel;
                 anySuccess = true;
             }
-            // Small delay between channels to let GC reclaim parse buffers
-            // and avoid hammering upstream servers
-            await new Promise(r => setTimeout(r, 100));
+            // Maintain the existing minimum spacing without sleeping after
+            // slow requests or at the end of every worker.
+            const delay = 100 - (Date.now() - channelStart);
+            if (index + 1 < channels.length && delay > 0) await new Promise(r => setTimeout(r, delay));
         }
 
         const duration = Date.now() - startTime;
@@ -633,12 +436,11 @@ export async function grabSiteBatchInProcess(
             const count = programCounts[res.xmltvId] || 0;
             if (count > 0) {
                 res.success = true;
+                res.programCount = count;
                 await recordGrabLog(res.xmltvId, site, true, `Loaded ${count} programs in-process`, count, duration);
-                await recordChannelGrabResult(res.xmltvId, true);
                 await recordChannelSiteResult(res.xmltvId, site, true, count);
             } else {
                 await recordGrabLog(res.xmltvId, site, false, `Site returned 0 programs in-process`, 0, duration);
-                await recordChannelGrabResult(res.xmltvId, false);
                 await recordChannelSiteResult(res.xmltvId, site, false, 0);
             }
         }
@@ -653,7 +455,6 @@ export async function grabSiteBatchInProcess(
         const duration = Date.now() - startTime;
         for (let res of results) {
             await recordGrabLog(res.xmltvId, site, false, e.message, 0, duration);
-            await recordChannelGrabResult(res.xmltvId, false);
             await recordChannelSiteResult(res.xmltvId, site, false, 0);
         }
     }
@@ -729,19 +530,20 @@ export async function grabChannel(xmltvId: string, epgDays: string, force = fals
  * Returns true if successful, false if all sites failed.
  */
 export async function grabChannelInProcess(xmltvId: string, epgDays: string, force = false): Promise<boolean> {
+    const ids = guideLookupIds(xmltvId);
     const res = await db.execute({
         sql: `
             SELECT m.xmltv_id, m.site, m.site_id, m.lang
             FROM epg_source_channels m
             JOIN sources es ON es.key = m.source_key
-            WHERE m.xmltv_id = ?
+            WHERE m.xmltv_id IN (${ids.map(() => '?').join(',')})
             AND es.enabled = 1
             AND es.grab_capable = 1
             AND m.site IS NOT NULL
             AND m.site_id IS NOT NULL
             ORDER BY es.priority DESC, COALESCE(es.channel_count_estimate, 0) DESC, m.site
         `,
-        args: [xmltvId]
+        args: ids
     });
 
     if (res.rows.length === 0) {
@@ -789,7 +591,7 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
 
             const grabber = new EPGGrabber(config);
             const days = parseInt(epgDays, 10) || 1;
-            const currDate = dayjs.utc();
+            const currDate = dayjs.utc().startOf('day');
             const dates = Array.from({ length: days }, (_, day) => currDate.add(day, 'd'));
 
             const grabberChannel = new GrabberChannel({
@@ -806,12 +608,6 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
 
             let totalForChannel = 0;
 
-            // Delete existing programs before writing new ones
-            await db.execute({
-                sql: `DELETE FROM epg_programs WHERE channel_id = ? AND source LIKE '%iptv-org%'`,
-                args: [xmltvId]
-            });
-
             // Flush each day immediately — do not accumulate all days in memory
             for (const date of dates) {
                 let datePrograms: any[] = [];
@@ -821,33 +617,8 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
                     emitLog(`Failed to grab single channel ${xmltvId} on site ${site} for date ${date.format('YYYY-MM-DD')}: ${err.message}`, "warning");
                 }
 
-                if (datePrograms.length > 0) {
-                    const batchArgs: any[] = [];
-                    for (const prog of datePrograms) {
-                        batchArgs.push([
-                            xmltvId,
-                            `iptv-org:${site}`,
-                            dayjs(prog.start).utc().format('YYYYMMDDHHmmss ZZ'),
-                            dayjs(prog.stop).utc().format('YYYYMMDDHHmmss ZZ'),
-                            prog.titles?.[0]?.value || '',
-                            prog.descriptions?.[0]?.value || '',
-                            prog.subTitles?.[0]?.value || '',
-                            prog.episodeNumbers?.[0]?.value || '',
-                            prog.categories?.map((cat: any) => cat.value).join(', ') || '',
-                            prog.ratings?.[0]?.value || '',
-                            prog.icons?.[0]?.src || ''
-                        ]);
-                    }
-                    const placeholders = batchArgs.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(',');
-                    await db.execute('BEGIN TRANSACTION');
-                    await db.execute({
-                        sql: `INSERT INTO epg_programs (channel_id, source, start, stop, title, desc, sub_title, episode_num, category, rating, icon) VALUES ${placeholders}`,
-                        args: batchArgs.flat()
-                    });
-                    await db.execute('COMMIT');
-                    totalForChannel += datePrograms.length;
-                    datePrograms = [];
-                }
+                const { written } = await storeGrabDay(db, xmltvId, site, date, datePrograms, false, Date.now(), dates);
+                totalForChannel += written;
             }
 
             if (totalForChannel > 0) {

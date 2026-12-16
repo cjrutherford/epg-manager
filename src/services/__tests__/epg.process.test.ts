@@ -26,7 +26,7 @@ describe('processEpg Matching', () => {
 
         // 2. channels (The local channels to be matched)
         const dbChannels = [
-            // Confirmed Match
+            // Re-evaluate a stored match
             { id: 1, name: "BBC One", matched_epg_id: "bbc.one", match_type: "User Confirm" },
             // Manual Override
             { id: 2, name: "Random Name", matched_epg_id: null },
@@ -65,8 +65,8 @@ describe('processEpg Matching', () => {
 
         expect(updateCalls.length).toBe(6);
 
-        // 1. BBC One -> Confirmed Match
-        expect(updateCalls[0][0].args).toEqual(['bbc.one', 'User Confirm (Confirmed)', 1]);
+        // 1. BBC One -> Re-evaluate a stored match
+        expect(updateCalls[0][0].args).toEqual(['bbc.one', 'Strict Clean', 1]);
 
         // 2. Random Name -> Manual Override (my.channel)
         expect(updateCalls[1][0].args).toEqual(['my.channel', 'Manual Override', 2]);

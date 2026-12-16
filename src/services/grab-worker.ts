@@ -1,5 +1,5 @@
 import './patch-axios';
-import { initDb } from '../db';
+import { configureConnection } from '../db';
 import { grabSiteBatchInProcess, grabChannelInProcess } from './grabber';
 
 async function main() {
@@ -16,8 +16,8 @@ async function main() {
   const force = args[4] === 'true';
 
   try {
-    // Initialize database connection inside the child process
-    await initDb();
+    // The parent owns migrations, interrupted-job recovery and maintenance.
+    await configureConnection();
     
     if (mode === 'batch') {
       const channels = JSON.parse(data);

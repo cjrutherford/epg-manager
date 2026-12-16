@@ -35,6 +35,7 @@ export function toChannelRow(item: any): ChannelRow {
     return {
         name: item?.name || 'Unknown Channel',
         url: item?.url || '',
+        tvgName: item?.tvg?.name || undefined,
         tvgId: item?.tvg?.id || '',
         tvgLogo: item?.tvg?.logo || '',
         groupTitle: item?.group?.title || '',

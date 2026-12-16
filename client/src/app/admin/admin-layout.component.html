@@ -21,7 +21,7 @@
 } @else {
 <div class="admin-shell" [class.sidebar-collapsed]="!sidebarOpen">
     <!-- Sidebar -->
-    <aside class="sidebar" [class.open]="sidebarOpen" [attr.inert]="isMobile && !sidebarOpen ? '' : null"
+    <aside id="admin-sidebar" class="sidebar" [class.open]="sidebarOpen" [attr.inert]="isMobile && !sidebarOpen ? '' : null"
         [attr.aria-hidden]="isMobile && !sidebarOpen ? 'true' : null">
         <div class="sidebar-header">
             <div class="brand-logo" style="display: flex; align-items: center; gap: 10px;">
@@ -30,7 +30,7 @@
             </div>
         </div>
 
-        <nav class="sidebar-nav">
+        <nav class="sidebar-nav" (click)="closeDrawer()">
             <a routerLink="dashboard" routerLinkActive="active" class="nav-item">
                 <lucide-icon name="layout-dashboard" class="icon icon--lg"></lucide-icon>
                 <span>{{ 'nav.dashboard' | t }}</span>
@@ -88,7 +88,7 @@
     <div class="main-content">
         <!-- Mobile Header -->
         <div class="mobile-header">
-            <button class="hamburger" (click)="toggleSidebar()" [attr.aria-label]="'nav.open' | t">
+            <button class="hamburger" aria-controls="admin-sidebar" [attr.aria-expanded]="sidebarOpen" (click)="toggleSidebar()" [attr.aria-label]="'nav.open' | t">
                 <lucide-icon name="menu" class="icon icon--lg"></lucide-icon>
             </button>
             <span class="mobile-title" style="display: flex; align-items: center; gap: 8px;">

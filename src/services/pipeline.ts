@@ -7,14 +7,28 @@ import { emitLog, emitProgress, emitProgressComplete } from '../events';
 // Neither module imports this one, so there is no cycle to avoid.
 import { grabSiteBatch, cancelAllGrabProcesses } from './grabber';
 import { autoScheduleSeriesRules } from '../recorder';
-import { grabChannel } from './grabber';
+import { recordChannelGrabResult, type BatchGrabResult, type GrabRequest } from './grabber';
+import { guideCoverage } from './guide-refresh';
 import { enrichProgramsWithMetadata } from './metadata';
 import { formatMemorySnapshot } from './memory';
-import { filterNewQueueIds, getGrabBatchSizeForSite, prioritizeGrabSites } from './pipeline-utils';
+import { guideCountry, guideLookupIds } from './guide-matching';
+import { rankMappings, siteCoolingDown, filterNewQueueIds, getGrabBatchSizeForSite, prioritizeGrabSites } from './pipeline-utils';
 
 export class PipelineQueue {
     // Group tasks by site for batched grabs
-    private grabBatches = new Map<string, { xmltvId: string; site_id: string; lang: string }[]>();
+    private grabBatches = new Map<string, GrabRequest[]>();
+    private alternatives = new Map<string, (GrabRequest & { site: string })[]>();
+    private received = new Set<string>();
+    private attempted = new Set<string>();
+    private attempts = 0;
+    private programs = 0;
+    private fresh = 0;
+    private alreadyCovered = 0;
+    private partial = 0;
+    private deferred = 0;
+    private coolingSites = new Set<string>();
+    private scanning = false;
+    private finished = false;
     private enrichQueue: string[] = [];
     private isCancelled = false;
     private queuedGrabIds = new Set<string>();
@@ -31,8 +45,6 @@ export class PipelineQueue {
     private readonly MAX_CONCURRENT_ENRICHES = 1;
 
     // Stats and Progress
-    private totalMatched = 0;
-    private matchProgress = 0;
 
     private totalToGrab = 0;
     /** Matched channels no enabled grab-capable source covers. */
@@ -52,7 +64,7 @@ export class PipelineQueue {
     private resolvePipeline!: () => void;
     private pipelinePromise: Promise<void>;
 
-    constructor(epgDays: string) {
+    constructor(epgDays: string, private readonly force = false, private readonly targeted = false) {
         this.epgDays = epgDays;
         this.pipelinePromise = new Promise((resolve) => {
             this.resolvePipeline = resolve;
@@ -64,7 +76,6 @@ export class PipelineQueue {
         const uniqueIds = filterNewQueueIds(xmltvIds, this.queuedGrabIds);
         if (uniqueIds.length === 0) return;
 
-        this.totalMatched += uniqueIds.length;
         // totalToGrab is incremented per resolved id below, not here. Counting
         // every id up front meant channels with no grab-capable source were
         // included in the denominator but never queued, so grabsCompleted could
@@ -75,23 +86,27 @@ export class PipelineQueue {
             uniqueQueuedIds: this.queuedGrabIds.size
         }), 'info');
 
-        const chunkSize = 500;
+        const chunkSize = 400;
         for (let i = 0; i < uniqueIds.length; i += chunkSize) {
             const chunk = uniqueIds.slice(i, i + chunkSize);
-            const placeholders = chunk.map(() => '?').join(',');
-            // Get the best currently enabled grab source for each channel.
+            // Keep the requested ID for storage, coverage and provider history.
+            // A provider's catalogue may still use a former station ID.
+            const pairs = chunk.flatMap(id => guideLookupIds(id).map(key => [id, key]));
+            // Rank enabled sources once. Fall back only for missing dates.
             const res = await db.execute({
                 sql: `
-                    SELECT esc.xmltv_id, esc.site, esc.site_id, esc.lang
-                    FROM epg_source_channels esc
+                    WITH requested(id, lookup_id) AS (VALUES ${pairs.map(() => '(?,?)').join(',')})
+                    SELECT requested.id AS xmltv_id, esc.site, esc.site_id, esc.lang, status.last_success, status.last_failure, health.failure_count, health.last_attempt
+                    FROM requested JOIN epg_source_channels esc ON esc.xmltv_id = requested.lookup_id
                     JOIN sources es ON es.key = esc.source_key
+                    LEFT JOIN site_status health ON health.site = esc.site
+                    LEFT JOIN channel_grab_status status ON status.xmltv_id = requested.id
                     LEFT JOIN channel_site_status css
-                      ON css.xmltv_id = esc.xmltv_id AND css.site = esc.site
-                    WHERE esc.xmltv_id IN (${placeholders})
-                    AND es.enabled = 1
+                      ON css.xmltv_id = requested.id AND css.site = esc.site
+                    WHERE es.enabled = 1
                     AND es.grab_capable = 1
-                    AND esc.site IS NOT NULL
-                    AND esc.site_id IS NOT NULL
+                    AND esc.site <> ''
+                    AND esc.site_id <> ''
                     ORDER BY
                       CASE WHEN (COALESCE(css.success_count, 0) + COALESCE(css.failure_count, 0)) > 0
                         THEN CAST(COALESCE(css.success_count, 0) AS REAL) / (COALESCE(css.success_count, 0) + COALESCE(css.failure_count, 0))
@@ -100,35 +115,44 @@ export class PipelineQueue {
                       COALESCE(css.last_program_count, 0) DESC,
                       es.priority DESC,
                       COALESCE(es.channel_count_estimate, 0) DESC,
-                      esc.site ASC
+                      esc.site ASC, esc.site_id ASC
                 `,
-                args: chunk
+                args: pairs.flat()
             });
             
-            const selectedXmltvIds = new Set<string>();
-            for (let row of res.rows) {
+            if (this.isCancelled) return;
+            const recent = new Set<string>();
+            const cooling = new Set<string>();
+            for (const row of res.rows) {
                 const xmltvId = String(row.xmltv_id);
-                if (selectedXmltvIds.has(xmltvId)) continue;
-                selectedXmltvIds.add(xmltvId);
                 const site = String(row.site);
-                if (!this.grabBatches.has(site)) {
-                    this.grabBatches.set(site, []);
+                const options = this.alternatives.get(xmltvId) || [];
+                if (!this.force && (this.coolingSites.has(site) ||
+                    siteCoolingDown(Number(row.failure_count), Number(row.last_attempt)))) {
+                    cooling.add(xmltvId);
+                    continue;
                 }
-                this.grabBatches.get(site)!.push({
-                    xmltvId,
-                    site_id: String(row.site_id),
-                    lang: String(row.lang || 'en')
-                });
+                options.push({ xmltvId, site, site_id: String(row.site_id), lang: String(row.lang || 'en') });
+                this.alternatives.set(xmltvId, options);
+                if (!this.force && Number(row.last_success) > Date.now() - 6 * 3600000 &&
+                    Number(row.last_success) >= Number(row.last_failure || 0)) recent.add(xmltvId);
             }
-
-            // Only what is actually queued counts toward the total.
-            this.totalToGrab += selectedXmltvIds.size;
-
-            // The rest have no enabled, grab-capable source covering them. That
-            // is a real and useful outcome — it is the answer to "why does this
-            // channel have no guide?" — so it is reported rather than absorbed.
+            const check = chunk.filter(id => recent.has(id) || !this.alternatives.has(id));
+            const coverage = await guideCoverage(db, check, Number(this.epgDays) || 2);
+            if (this.isCancelled) return;
             for (const id of chunk) {
-                if (!selectedXmltvIds.has(id)) {
+                const options = this.alternatives.get(id);
+                if (options) this.alternatives.set(id, rankMappings(options, guideCountry(id)));
+                if (!options && coverage.get(id)?.current) {
+                    this.alreadyCovered++;
+                } else if (coverage.get(id)?.complete) {
+                    this.fresh++;
+                    this.alternatives.delete(id);
+                } else if (this.queueNext(id)) {
+                    this.totalToGrab++;
+                } else if (cooling.has(id)) {
+                    this.deferred++;
+                } else {
                     this.noSourceIds.add(id);
                 }
             }
@@ -138,29 +162,69 @@ export class PipelineQueue {
         this.emitGrabProgress();
     }
 
+    private queueNext(id: string, dates?: string[]) {
+        const options = this.alternatives.get(id);
+        let next = options?.shift();
+        while (next && this.coolingSites.has(next.site)) next = options?.shift();
+        if (!next || this.isCancelled) return false;
+        const { site, ...request } = next;
+        const batch = this.grabBatches.get(site) || [];
+        batch.push({ ...request, dates, fillGaps: this.received.has(id) });
+        this.grabBatches.set(site, batch);
+        return true;
+    }
+
+    private async applyResults(batch: GrabRequest[], results: BatchGrabResult[]) {
+        const byId = new Map(results.map(result => [result.xmltvId, result]));
+        for (const request of batch) {
+            if (this.isCancelled) return;
+            const id = request.xmltvId;
+            const result = byId.get(id);
+            if (!result?.skipped) {
+                this.attempted.add(id);
+                this.attempts++;
+            }
+            this.programs += result?.programCount || 0;
+            if (result?.success) this.received.add(id);
+            const missing = result?.missingDates?.length ? result.missingDates : request.dates;
+            const incomplete = !result?.success || !!result.missingDates?.length;
+            if (incomplete && this.queueNext(id, missing)) continue;
+            this.alternatives.delete(id);
+            const success = this.received.has(id);
+            if (success) {
+                if (incomplete) this.partial++;
+                this.grabsSuccessful++;
+                if (filterNewQueueIds([id], this.queuedEnrichIds).length) {
+                    this.totalToEnrich++;
+                    this.enrichQueue.push(id);
+                }
+            } else if (!this.attempted.has(id)) this.deferred++;
+            else this.grabsFailed++;
+            this.grabsCompleted++;
+            if (this.attempted.has(id)) {
+                await recordChannelGrabResult(id, success).catch(err =>
+                    emitLog('Could not save guide status for ' + id + ': ' + err.message, 'warning'));
+            }
+        }
+        this.processEnrichQueue();
+    }
+
     private hasEnrichedExistingChannels = false;
 
     public async setMatchingComplete(totalScanned: number, totalMatched: number, totalUnmatched?: number) {
-        this.isMatchingComplete = true;
-        this.totalMatched = totalMatched;
-        this.matchProgress = totalScanned;
+        if (this.isCancelled) return;
 
-        // Ensure ALL matched and enabled channels across all sources (including FAST presets) are queued for EPG grab
-        try {
-            const allMatchedRes = await db.execute(`
-                SELECT DISTINCT COALESCE(mo.epg_id, c.matched_epg_id, c.tvg_id) as xmltv_id
-                FROM channels c
-                LEFT JOIN manual_overrides mo ON c.id = mo.channel_id
-                WHERE c.enabled = 1 AND (c.matched_epg_id IS NOT NULL AND c.matched_epg_id != '' OR mo.epg_id IS NOT NULL AND mo.epg_id != '' OR c.tvg_id IS NOT NULL AND c.tvg_id != '')
+        // Finish registration before allowing a fast worker to settle the job.
+        if (!this.targeted) {
+            const all = await db.execute(`
+                SELECT DISTINCT COALESCE(mo.epg_id, c.matched_epg_id) AS xmltv_id
+                FROM channels c LEFT JOIN manual_overrides mo ON c.id = mo.channel_id
+                WHERE c.enabled = 1 AND COALESCE(mo.epg_id, c.matched_epg_id, '') <> ''
             `);
-            const allMatchedIds = allMatchedRes.rows.map(r => String(r.xmltv_id)).filter(Boolean);
-            if (allMatchedIds.length > 0) {
-                await this.enqueueMatched(allMatchedIds);
-            }
-        } catch (e: any) {
-            console.error('[Pipeline] Error auto-queuing all matched channels for grab:', e.message);
+            await this.enqueueMatched(all.rows.map(r => String(r.xmltv_id)));
         }
-
+        if (this.isCancelled) return;
+        this.isMatchingComplete = true;
         const unmatched = totalUnmatched !== undefined ? totalUnmatched : Math.max(0, totalScanned - totalMatched);
         emitProgressComplete('match', `Matching complete: ${totalMatched} matched, ${unmatched} unmatched (${totalScanned}/${totalScanned})`, totalScanned);
 
@@ -171,14 +235,11 @@ export class PipelineQueue {
     private async enrichAllExistingChannels() {
         try {
             const result = await db.execute(`
-                SELECT DISTINCT p.channel_id
-                FROM epg_programs p
-                LEFT JOIN epg_programs unriched ON p.channel_id = unriched.channel_id AND unriched.enriched = 0
-                WHERE p.channel_id IS NOT NULL
-                GROUP BY p.channel_id
-                HAVING COUNT(*) > 0
+                SELECT DISTINCT channel_id FROM epg_programs
+                WHERE channel_id IS NOT NULL AND enriched = 0
             `);
 
+            if (this.isCancelled) return;
             const channelIds = result.rows.map(r => String(r.channel_id)).filter(Boolean);
 
             if (channelIds.length === 0) {
@@ -240,29 +301,27 @@ export class PipelineQueue {
                         this.checkPipelineComplete();
                         return;
                     }
-                    return grabSiteBatch(nextSite, batch, this.epgDays)
-                        .then((results: any[]) => {
-                            if (this.isCancelled) return;
-                            for (const res of results) {
-                                if (res.success) {
-                                    this.grabsSuccessful++;
-                                    const freshEnrichIds = filterNewQueueIds([res.xmltvId], this.queuedEnrichIds);
-                                    if (freshEnrichIds.length > 0) {
-                                        this.totalToEnrich++;
-                                        this.enrichQueue.push(freshEnrichIds[0]);
-                                    }
-                                } else {
-                                    this.grabsFailed++;
+                    return grabSiteBatch(nextSite, batch, this.epgDays, this.force)
+                        .catch(err => {
+                            if (!this.isCancelled) emitLog('Grab failed for ' + nextSite + ': ' + err.message, 'warning');
+                            return [];
+                        })
+                        .then((results: BatchGrabResult[]) => {
+                            if (results.length && results.every(r => r.skipped)) {
+                                this.coolingSites.add(nextSite);
+                                // There may be hundreds of queued channels for a
+                                // newly cooled site. Route them without forking.
+                                const pending = this.grabBatches.get(nextSite) || [];
+                                this.grabBatches.delete(nextSite);
+                                for (const item of pending) {
+                                    if (this.queueNext(item.xmltvId, item.dates)) continue;
+                                    batch.push(item);
+                                    results.push({ xmltvId: item.xmltvId, success: false, skipped: true });
                                 }
-                                this.grabsCompleted++;
                             }
-                            this.processEnrichQueue();
-                        }).catch((err: any) => {
-                            // If the whole site command fails, mark all as failed
-                            this.grabsFailed += batch.length;
-                            this.grabsCompleted += batch.length;
-                            emitLog(`[Pipeline] Grab error for site ${nextSite}: ${err.message}`, 'error');
-                        }).finally(() => {
+                            return this.applyResults(batch, results);
+                        })
+                        .finally(() => {
                             this.activeGrabs--;
                             this.emitGrabProgress();
                             emitLog(formatMemorySnapshot('pipeline site batch complete', process.memoryUsage(), {
@@ -284,14 +343,19 @@ export class PipelineQueue {
     }
 
     private emitGrabProgress() {
+        if (this.isCancelled) return;
         const noSource = this.noSourceIds.size;
-        const noSourceNote = noSource > 0 ? `, ${noSource} with no source` : '';
+        const noSourceNote = [
+            noSource && noSource + ' without a source',
+            this.deferred && this.deferred + ' waiting for source cooldown',
+            this.fresh && this.fresh + ' fresh',
+            this.alreadyCovered && this.alreadyCovered + ' already covered',
+            this.partial && this.partial + ' partial'
+        ].filter(Boolean).map(note => ', ' + note).join('');
 
         if (this.totalToGrab === 0) {
             if (this.isMatchingComplete) {
-                const message = noSource > 0
-                    ? `Complete: no grab-capable source for ${noSource} channel(s) ✓`
-                    : 'Complete: No EPG grab required ✓';
+                const message = 'Complete: No EPG grabs queued' + noSourceNote;
                 emitProgressComplete('grab', message, 0);
             }
             return;
@@ -309,6 +373,12 @@ export class PipelineQueue {
     /** Counts for the caller's report. */
     public getGrabStats() {
         return {
+            attempts: this.attempts,
+            programs: this.programs,
+            fresh: this.fresh,
+            coveredWithoutGrab: this.alreadyCovered,
+            partial: this.partial,
+            deferred: this.deferred,
             totalToGrab: this.totalToGrab,
             completed: this.grabsCompleted,
             successful: this.grabsSuccessful,
@@ -335,8 +405,9 @@ export class PipelineQueue {
                 if (this.isCancelled) return;
                 emitLog(`[Pipeline] Enrich error for ${xmltvId}: ${err.message}`, 'error');
             }).finally(() => {
-                this.enrichesCompleted++;
                 this.activeEnriches--;
+                if (this.isCancelled) return;
+                this.enrichesCompleted++;
                 if (this.totalToEnrich > 0) {
                     emitProgress(`Enriching: ${this.enrichesCompleted}/${this.totalToEnrich} channels`, this.enrichesCompleted, this.totalToEnrich, 'enrich');
                 }
@@ -347,18 +418,25 @@ export class PipelineQueue {
     }
 
     private checkPipelineComplete() {
+        if (this.isCancelled || this.scanning || this.finished) return;
         if (
             this.isMatchingComplete &&
             this.grabBatches.size === 0 &&
             this.activeGrabs === 0
         ) {
             // Once all grabs finish, check if there are any remaining existing channels needing enrichment
-            if (!this.hasEnrichedExistingChannels) {
+            if (!this.targeted && !this.hasEnrichedExistingChannels) {
                 this.hasEnrichedExistingChannels = true;
-                this.enrichAllExistingChannels();
+                this.scanning = true;
+                this.enrichAllExistingChannels().finally(() => {
+                    this.scanning = false;
+                    this.checkPipelineComplete();
+                });
+                return;
             }
 
             if (this.enrichQueue.length === 0 && this.activeEnriches === 0) {
+                this.finished = true;
                 this.emitGrabProgress();
                 if (this.totalToEnrich > 0) {
                     emitProgressComplete('enrich', `Complete: Enriched programs for ${this.enrichesCompleted}/${this.totalToEnrich} channels ✓`, this.totalToEnrich);
@@ -374,7 +452,7 @@ export class PipelineQueue {
                 // Fresh guide data is the moment a series rule can find new
                 // episodes, so run the pass here rather than making the user
                 // wait for the next hourly tick.
-                autoScheduleSeriesRules()
+                if (!this.targeted) autoScheduleSeriesRules()
                     .then(count => {
                         if (count > 0) emitLog(`Series rules scheduled ${count} new episode(s)`, 'info');
                     })
@@ -401,4 +479,14 @@ export class PipelineQueue {
         emitProgress(`Cancelled`, this.enrichesCompleted, this.totalToEnrich, 'enrich');
         this.resolvePipeline();
     }
+}
+
+/** Targeted grabs never expand to the rest of the playlist. */
+export async function grabMissingChannels(ids: string[], force = false) {
+    const days = await db.execute("SELECT value FROM settings WHERE key = 'epg_days'");
+    const queue = new PipelineQueue(String(days.rows[0]?.value || 2), force, true);
+    await queue.enqueueMatched(ids);
+    await queue.setMatchingComplete(ids.length, ids.length);
+    await queue.waitForCompletion();
+    return queue.getGrabStats();
 }

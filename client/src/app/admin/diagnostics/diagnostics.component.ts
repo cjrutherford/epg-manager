@@ -1,5 +1,5 @@
 import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { ConfirmService } from '../../services/confirm.service';
 import { ModalComponent } from '../../shared/modal.component';
 import { StatComponent } from '../../shared/stat.component';
@@ -11,6 +11,8 @@ import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../services/api.service';
 import { ToastService } from '../../services/toast.service';
 import { LucideAngularModule } from 'lucide-angular';
+
+type MatchFilter = 'all' | 'matched' | 'unmatched' | 'gaps';
 
 @Component({
     selector: 'app-diagnostics',
@@ -31,7 +33,19 @@ export class DiagnosticsComponent implements OnInit {
 
     // Matching filter/search
     searchQuery = '';
-    filterStatus: 'all' | 'matched' | 'unmatched' = 'all';
+    filterStatus: MatchFilter = 'all';
+    enabledOnly = false;
+    readonly pageSize = 50;
+    page = 0;
+    pageRows: any[] = [];
+    resultCount = 0;
+    counts = { all: 0, matched: 0, unmatched: 0, gaps: 0 };
+    readonly filters = [
+        { key: 'all', label: 'All channels', tone: 'neutral' },
+        { key: 'matched', label: 'Matched', tone: 'success' },
+        { key: 'unmatched', label: 'Unmatched', tone: 'warning' },
+        { key: 'gaps', label: 'Guide gaps', tone: 'danger' }
+    ] as const;
 
     // Manual Rematch Modal
     showRematchModal = false;
@@ -39,19 +53,23 @@ export class DiagnosticsComponent implements OnInit {
     rematchQuery = '';
     rematchResults: any[] = [];
     rematchLoading = false;
+    linkingId = '';
+    private searchRequest = 0;
 
     constructor(
         private api: ApiService,
         private toast: ToastService,
         private cdr: ChangeDetectorRef,
         private confirm: ConfirmService,
+        private router: Router,
         private route: ActivatedRoute
     ) { }
 
     ngOnInit(): void {
-        // Sources links here with ?tab=sources; keep the deep link working.
-        const tab = this.route.snapshot.queryParamMap.get('tab');
-        if (tab === 'sources' || tab === 'matches') this.activeTab = tab;
+        const params = this.route.snapshot.queryParamMap;
+        this.activeTab = params.get('tab') === 'sources' ? 'sources' : 'matches';
+        this.filterStatus = this.filters.find(f => f.key === params.get('filter'))?.key || 'all';
+        this.enabledOnly = params.get('enabled') === '1';
         this.loadAll();
     }
 
@@ -64,7 +82,9 @@ export class DiagnosticsComponent implements OnInit {
                 this.api.getGrabSources().toPromise(),
                 this.api.getEpgSources().toPromise()
             ]);
+            this.loadError = null;
             this.analysis = analysis;
+            this.updateRows(this.page);
             this.sources = sources || [];
             this.epgSources = epgSources || [];
         } catch (e: any) {
@@ -78,22 +98,63 @@ export class DiagnosticsComponent implements OnInit {
         }
     }
 
-    get filteredChannels(): any[] {
-        if (!this.analysis?.channels) return [];
-        const query = this.searchQuery.toLowerCase();
-        
-        return this.analysis.channels.filter((ch: any) => {
-            const matchesQuery = (ch.name || '').toLowerCase().includes(query) ||
-                                 (ch.matched_epg_id || '').toLowerCase().includes(query) ||
-                                 (ch.match_type || '').toLowerCase().includes(query) ||
-                                 (ch.group || '').toLowerCase().includes(query);
-                                 
-            if (!matchesQuery) return false;
-            
-            if (this.filterStatus === 'matched') return !!ch.matched_epg_id;
-            if (this.filterStatus === 'unmatched') return !ch.matched_epg_id;
-            return true;
+    selectView(filter: MatchFilter, tab: 'matches' | 'sources' = 'matches'): void {
+        this.filterStatus = filter;
+        this.activeTab = tab;
+        this.updateRows();
+        void this.router.navigate([], {
+            relativeTo: this.route, replaceUrl: true,
+            queryParams: {
+                tab: tab === 'sources' ? tab : null,
+                filter: filter === 'all' ? null : filter,
+                enabled: this.enabledOnly ? '1' : null
+            }
         });
+    }
+
+    updateRows(page = 0): void {
+        const query = this.searchQuery.trim().toLowerCase();
+        const counts = { all: 0, matched: 0, unmatched: 0, gaps: 0 };
+        const rows = (this.analysis?.channels || []).filter((ch: any) => {
+            if (this.enabledOnly && !ch.enabled) return false;
+            if (query && ![ch.name, ch.matched_epg_id, ch.match_type, ch.group]
+                .some(value => value?.toLowerCase().includes(query))) return false;
+            counts.all++;
+            const status = ch.matched_epg_id ? 'matched' : 'unmatched';
+            counts[status]++;
+            const gap = !!ch.matched_epg_id && (!ch.coverage?.complete || ch.failed);
+            if (gap) counts.gaps++;
+            return this.filterStatus === 'all' || this.filterStatus === status || (this.filterStatus === 'gaps' && gap);
+        });
+        this.counts = counts;
+        this.resultCount = rows.length;
+        this.page = Math.max(0, Math.min(page, Math.ceil(rows.length / this.pageSize) - 1));
+        const start = this.page * this.pageSize;
+        this.pageRows = rows.slice(start, start + this.pageSize);
+    }
+
+    clearFilters(): void {
+        this.searchQuery = '';
+        this.enabledOnly = false;
+        this.selectView('all');
+    }
+
+    retrying: string | null = null;
+
+    async retryGuide(ch: any): Promise<void> {
+        if (this.retrying) return;
+        this.retrying = ch.id;
+        try {
+            const result = await this.api.retryGuide(ch.id).toPromise();
+            this.toast.show(result.successful ? 'Guide refreshed' : 'No new listings. Check source reliability.',
+                result.successful ? 'success' : 'error');
+            await this.loadAll();
+        } catch (error: any) {
+            this.toast.show(error.error?.error || 'Could not retry guide', 'error');
+        } finally {
+            this.retrying = null;
+            this.cdr.markForCheck();
+        }
     }
 
     openRematchModal(ch: any): void {
@@ -104,33 +165,54 @@ export class DiagnosticsComponent implements OnInit {
         this.searchRematchEpg();
     }
 
+    queryChanged = false;
+
+    onQueryChanged(): void {
+        this.searchRequest++;
+        this.rematchLoading = false;
+        this.rematchResults = [];
+        this.queryChanged = true;
+    }
+
     async searchRematchEpg(): Promise<void> {
-        if (!this.rematchQuery.trim()) {
+        this.queryChanged = false;
+        const request = ++this.searchRequest;
+        const query = this.rematchQuery.trim();
+        if (query.length < 2) {
+            this.rematchLoading = false;
             this.rematchResults = [];
             return;
         }
         this.rematchLoading = true;
         this.cdr.markForCheck();
         try {
-            const results = await this.api.searchEpg(this.rematchQuery).toPromise();
+            const results = await this.api.searchEpg(query).toPromise();
+            if (request !== this.searchRequest) return;
             this.rematchResults = results || [];
         } catch (e: any) {
+            if (request !== this.searchRequest) return;
+            this.rematchResults = [];
             this.toast.show('Search failed: ' + e.message, 'error');
         } finally {
-            this.rematchLoading = false;
+            if (request === this.searchRequest) this.rematchLoading = false;
             this.cdr.markForCheck();
         }
     }
 
     async selectRematchEpg(candidate: any): Promise<void> {
-        if (!this.selectedChannel) return;
+        if (!this.selectedChannel || this.linkingId) return;
+        const channel = this.selectedChannel;
+        this.linkingId = candidate.id;
         try {
-            await this.api.setOverride(this.selectedChannel.id, candidate.id).toPromise();
-            this.toast.show(`Guide match set for '${this.selectedChannel.name}'`, 'success');
-            this.showRematchModal = false;
+            await this.api.setOverride(channel.id, candidate.id).toPromise();
+            this.toast.show(`Guide match set for '${channel.name}'`, 'success');
+            if (this.selectedChannel === channel) this.showRematchModal = false;
             await this.loadAll();
         } catch (e: any) {
             this.toast.show('Failed to set guide match: ' + e.message, 'error');
+        } finally {
+            this.linkingId = '';
+            this.cdr.markForCheck();
         }
     }
 

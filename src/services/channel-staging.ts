@@ -41,11 +41,12 @@ export async function beginChannelStaging(sourceUrl: string): Promise<void> {
 export async function stageChannelRows(rows: PlaylistChannelRow[]): Promise<number> {
     if (rows.length === 0) return 0;
 
-    const placeholders = rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(',');
+    const placeholders = rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(',');
     const args = rows.flatMap(row => ([
         row.id,
         row.name,
         row.tvg_id,
+        row.tvg_name || null,
         row.tvg_logo,
         row.group_title,
         row.url,
@@ -60,7 +61,7 @@ export async function stageChannelRows(rows: PlaylistChannelRow[]): Promise<numb
     try {
         await db.execute({
             sql: `INSERT INTO channels_staging
-                    (id, name, tvg_id, tvg_logo, group_title, url, source_url,
+                    (id, name, tvg_id, tvg_name, tvg_logo, group_title, url, source_url,
                      channel_number, enabled, matched_epg_id, match_type)
                   VALUES ${placeholders}`,
             args
@@ -106,9 +107,9 @@ export async function commitChannelStaging(
         });
         await db.execute({
             sql: `INSERT OR REPLACE INTO channels
-                    (id, name, tvg_id, tvg_logo, group_title, url, source_url,
+                    (id, name, tvg_id, tvg_name, tvg_logo, group_title, url, source_url,
                      channel_number, enabled, matched_epg_id, match_type)
-                  SELECT id, name, tvg_id, tvg_logo, group_title, url, source_url,
+                  SELECT id, name, tvg_id, tvg_name, tvg_logo, group_title, url, source_url,
                          channel_number, enabled, matched_epg_id, match_type
                   FROM channels_staging WHERE source_url = ?`,
             args: [sourceUrl]

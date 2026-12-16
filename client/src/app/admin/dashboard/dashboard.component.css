@@ -1,87 +1,93 @@
-
-
-.actions-section h2 {
-    font-size: var(--font-xl);
-    margin-bottom: var(--space-xl);
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-}
-
-.action-grid {
+.guide-console {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: var(--space-xl);
-    margin-bottom: var(--space-4xl);
+    grid-template-columns: minmax(0, 1.4fr) minmax(310px, 1fr);
+    padding: 0;
+    margin-bottom: var(--space-xl);
+    overflow: hidden;
 }
 
-.action-card {
-    cursor: pointer;
-    text-align: center;
-    /* A <button> centres its content box vertically. The grid stretches every
-       card to the tallest, so a card with a two-line description pushed the
-       one-line cards down by half a line — the 10px the audit measured. Laying
-       the content out explicitly from the top removes the guesswork. */
+.signal-panel {
+    padding: clamp(20px, 3vw, 40px);
+    display: grid;
+    gap: var(--space-lg);
+    align-content: center;
+    background: linear-gradient(110deg, rgba(var(--color-primary-rgb), .08), transparent);
+}
+.signal-label, .signal-value, .signal-footer, .schedule-heading,
+.maintenance, .version-row, .version-number {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: space-between;
+    gap: var(--space-md);
 }
-
-.action-card:hover {
-    border-color: var(--color-primary);
-    box-shadow: 0 0 20px rgba(var(--color-primary-rgb), 0.1);
-}
-
-.action-icon {
-    font-size: var(--font-3xl);
-    margin-bottom: var(--space-lg);
-}
-
-.action-title {
-    font-weight: 700;
-    margin-bottom: var(--space-2xs);
-}
-
-.action-desc {
+.signal-label h2, .schedule-heading h3 { margin: 0; font-size: var(--font-xl); }
+.signal-total, .signal-footer, .schedule-heading, .maintenance {
     font-size: var(--font-sm);
     color: var(--text-secondary);
 }
-
-.schedule-card h3 {
-    margin-bottom: var(--space-xl);
-    font-size: var(--font-lg);
+.signal-value { justify-content: flex-start; align-items: baseline; }
+.signal-value strong {
+    font: 700 clamp(42px, 5vw, 72px)/1 var(--font-heading);
+    color: var(--color-primary);
+    letter-spacing: -.045em;
 }
-
-/* The template used .stat-row for every scheduled-job line, but the class
-   never existed — labels and values ran together ("Daily EPG UpdateEvery 12
-   hours"). */
-.stat-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-xl);
-    padding: var(--space-sm) 0;
-    border-bottom: 1px solid var(--border-subtle);
+.signal-value span { font-weight: 600; }
+.signal-track {
+    background: var(--border-medium);
+    height: 26px;
+    mask: repeating-linear-gradient(90deg, black 0 calc(2% - 2px), transparent calc(2% - 2px) 2%);
 }
-
-.stat-row:last-of-type {
-    border-bottom: none;
+.signal-track div { height: 100%; background: var(--color-primary); }
+.signal-footer a, .stat-row a, .run-state {
+    color: var(--color-primary);
+    font-weight: 600;
 }
-
-@media (max-width: 768px) {
-
-    .dashboard-grid,
-    .action-grid {
-        grid-template-columns: 1fr;
-    }
+.signal-footer a { display: inline-flex; align-items: center; gap: 4px; }
+.action-grid {
+    display: grid;
+    gap: 4px;
+    padding: var(--space-lg);
+    border-left: 1px solid var(--border-medium);
 }
-
-.danger-card:hover {
-    border-color: var(--color-danger);
-    box-shadow: 0 0 20px rgba(var(--color-danger-rgb), 0.15);
+button.action-card {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: var(--space-lg);
+    row-gap: 3px;
+    align-items: center;
+    text-align: left;
+    padding: var(--space-md) var(--space-lg);
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    border: 1px solid transparent;
+    cursor: pointer;
 }
-
+.action-icon { grid-row: span 2; }
+.action-title { font-weight: 700; font-size: var(--font-md); }
+.action-desc { color: var(--text-secondary); font-size: var(--font-xs); }
+button.primary-action { background: var(--color-primary); color: var(--color-primary-text); }
+.primary-action .action-desc { color: inherit; }
+button.action-card:hover:enabled { border-color: var(--color-primary); background: var(--color-primary-dim); }
+button.primary-action:hover:enabled { background: var(--color-primary-light); }
+button.danger-card:hover:enabled { border-color: var(--color-danger); background: rgba(var(--color-danger-rgb), .06); }
+button.action-card:disabled { cursor: not-allowed; opacity: .6; }
+.maintenance { border-top: 1px solid var(--border-medium); margin-top: var(--space-xl); padding-block: var(--space-lg); }
+.version-row { flex: 1 1 300px; min-width: 0; justify-content: flex-start; }
+.image-name { font-size: var(--font-xs); overflow-wrap: anywhere; }
+.schedule-heading { margin-bottom: var(--space-md); }
+.schedule-heading h3 { color: var(--text-primary); }
+.stat-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; padding-block: 6px; font-size: var(--font-md); }
+@media (max-width: 900px) {
+    .guide-console { grid-template-columns: minmax(0, 1fr); }
+    .action-grid { border: 0; border-top: 1px solid var(--border-medium); padding: 10px; }
+    .signal-panel { gap: 12px; }
+    .signal-label { gap: 6px; }
+    .signal-track { height: 18px; }
+    .stat-row { flex-direction: column; gap: 2px; }
+}
 
 /* ── Empty-state banner ────────────────────────────────── */
 .spinner-sm {
@@ -177,8 +183,8 @@
 
 /* Collapsible Job Progress styles inside schedule-card */
 .progress-collapsible {
-    margin-top: var(--space-3xl);
-    padding-top: var(--space-xl);
+    margin-top: var(--space-md);
+    padding-top: var(--space-md);
     border-top: 1px solid rgba(var(--color-primary-rgb), 0.15);
 }
 
@@ -484,26 +490,7 @@
     color: var(--text-muted);
 }
 
-/* .action-card became a <button>; reset the defaults so it looks unchanged,
-   and give the disabled state a look that reads as unavailable. */
-button.action-card {
-    font: inherit;
-    color: inherit;
-    text-align: left;
-    width: 100%;
-    cursor: pointer;
-}
 
-button.action-card[disabled] {
-    opacity: 0.55;
-    cursor: not-allowed;
-    filter: saturate(0.4);
-}
-
-button.action-card[disabled]:hover {
-    transform: none;
-    box-shadow: none;
-}
 
 /* Reliability notice: visible while data is loading or after a failed load. */
 .reliability-notice {
@@ -542,9 +529,4 @@ button.action-card[disabled]:hover {
 
 .sync-summary strong {
     color: var(--text-primary);
-}
-
-.action-card:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
 }

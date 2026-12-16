@@ -1,3 +1,4 @@
+import { RouterLink } from '@angular/router';
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, AfterViewChecked, ChangeDetectorRef } from '@angular/core';
 import { LucideAngularModule } from 'lucide-angular';
 import { ConfirmService } from '../../services/confirm.service';
@@ -30,7 +31,7 @@ interface SyncStage {
 @Component({
     selector: 'app-dashboard',
     standalone: true,
-    imports: [CommonModule, ModalComponent, LucideAngularModule, StatComponent, PageHeaderComponent, SetupChecklistComponent, SkeletonComponent],
+    imports: [RouterLink, CommonModule, ModalComponent, LucideAngularModule, StatComponent, PageHeaderComponent, SetupChecklistComponent, SkeletonComponent],
     templateUrl: './dashboard.component.html',
     styleUrl: './dashboard.component.css'
 })
@@ -56,6 +57,15 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewChecked {
     loading = true;
     syncStarted = false;
     progressCollapsed = true;
+
+    get unmatched(): number {
+        return Math.max(0, (this.stats?.channels?.enabled || 0) - (this.stats?.channels?.matched || 0));
+    }
+
+    get matchPercent(): number | null {
+        const channels = this.stats?.channels;
+        return channels?.enabled ? Math.round(100 * channels.matched / channels.enabled) : null;
+    }
 
     get hasSourceConfigured(): boolean {
         return !!this.dataState?.hasPlaylist || !!this.dataState?.hasChannels;
@@ -361,12 +371,12 @@ export class DashboardComponent implements OnInit, OnDestroy, AfterViewChecked {
 
     getPhaseLabel(phase: string): string {
         const labels: Record<string, string> = {
-            playlist: '📋 Playlist',
-            metadata: '🧭 Metadata',
-            match: '🔗 Matching',
+            playlist: 'Playlist',
+            metadata: 'Metadata',
+            match: 'Matching',
             grab: 'Fetching guide data',
-            enrich: '🎬 Enriching',
-            rebuild: '📦 Rebuilding Files'
+            enrich: 'Enriching',
+            rebuild: 'Rebuilding files'
         };
         return labels[phase] || phase;
     }

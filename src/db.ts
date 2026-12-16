@@ -17,13 +17,17 @@ export const db = createClient({
   url: `file:${dbPath}`,
 });
 
-export async function initDb() {
+export async function configureConnection() {
   await db.execute('PRAGMA journal_mode = WAL;');
   await db.execute('PRAGMA synchronous = NORMAL;');
   await db.execute('PRAGMA busy_timeout = 5000;');
   await db.execute('PRAGMA cache_size = -4000;');
   await db.execute('PRAGMA journal_size_limit = 67108864;');
   await db.execute('PRAGMA temp_store = MEMORY;');
+}
+
+export async function initDb() {
+  await configureConnection();
 
   await db.execute(`
     CREATE TABLE IF NOT EXISTS settings (
@@ -73,6 +77,7 @@ export async function initDb() {
         source_url TEXT
     )
   `);
+  try { await db.execute("ALTER TABLE channels_staging ADD COLUMN tvg_name TEXT"); } catch (e) { }
   await db.execute("CREATE INDEX IF NOT EXISTS idx_channels_staging_source ON channels_staging(source_url)");
 
   await db.execute(`
@@ -109,6 +114,7 @@ export async function initDb() {
   try { await db.execute("ALTER TABLE epg_programs ADD COLUMN icon TEXT"); } catch (e) { }
 
   await db.execute("CREATE INDEX IF NOT EXISTS idx_epg_programs_channel ON epg_programs(channel_id, source)");
+  await db.execute("CREATE INDEX IF NOT EXISTS idx_epg_programs_slots ON epg_programs(channel_id, start, source)");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_epg_programs_times ON epg_programs(start, stop)");
   await db.execute("CREATE INDEX IF NOT EXISTS idx_epg_programs_title ON epg_programs(title)");
 

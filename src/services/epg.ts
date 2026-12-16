@@ -1,3 +1,5 @@
+import { rebrandedGuide, GuideNameIndex, guideCountry, streamCountry, conflictingFeed } from './guide-matching';
+import { persistProgrammes } from './sources/adapters/xmltv';
 import axios from 'axios';
 import { db, DB_DIR } from '../db';
 import * as zlib from 'zlib';
@@ -11,7 +13,6 @@ import * as path from 'path';
 import sax from 'sax';
 import { StringDecoder } from 'string_decoder';
 import { updateIptvOrgData } from './iptv-org';
-import { dedupeChannelsForDisplay } from './channel-dedup';
 // cliProgress removed
 
 const gunzip = promisify(zlib.gunzip);
@@ -24,7 +25,7 @@ interface IptvOrgCache {
     normalizedIdMap: Map<string, any>;
     nameMap: Map<string, any>;
     nameWordMap: Map<string, any>;
-    iptvFuse: Fuse<any>;
+    guideNames: GuideNameIndex;
     version: number;
 }
 let iptvOrgCache: IptvOrgCache | null = null;
@@ -47,7 +48,7 @@ async function ensureIptvOrgCache(): Promise<IptvOrgCache> {
     emitLog('Loading IPTV-ORG matching data into cache...', 'info');
 
     const iptvOrgChannels = (await db.execute(`
-        SELECT esc.xmltv_id, esc.name, esc.site, esc.site_id, esc.lang, esc.source_key
+        SELECT DISTINCT esc.xmltv_id, esc.name, esc.lang, 1 AS grab_capable
         FROM epg_source_channels esc
         JOIN sources es ON es.key = esc.source_key
         WHERE es.enabled = 1
@@ -59,11 +60,8 @@ async function ensureIptvOrgCache(): Promise<IptvOrgCache> {
         SELECT
             ec.id as xmltv_id,
             ec.display_name as name,
-            NULL as site,
-            NULL as site_id,
             NULL as lang,
-            ec.source as source_key,
-            'guide' as source_type
+            0 AS grab_capable
         FROM epg_channels ec
         JOIN sources es ON es.key = ec.source
         WHERE es.enabled = 1
@@ -72,34 +70,37 @@ async function ensureIptvOrgCache(): Promise<IptvOrgCache> {
     `)).rows;
     const matchChannels = [...iptvOrgChannels, ...guideChannels];
 
+    const guideNames = new GuideNameIndex();
     const idMap = new Map();
     const normalizedIdMap = new Map();
     const nameMap = new Map();
     const nameWordMap = new Map();
 
+    // Index every distinct feed, including regional stations sharing a name.
+    const index = (map: Map<string, any[]>, key: string, row: any) => {
+        if (!key) return;
+        const rows = map.get(key) || [];
+        rows.push(row);
+        map.set(key, rows);
+    };
     for (const row of matchChannels) {
         const xmltvId = String(row.xmltv_id);
         idMap.set(xmltvId.toLowerCase(), row);
 
         const baseId = normalizeId(xmltvId);
-        if (baseId && !normalizedIdMap.has(baseId)) normalizedIdMap.set(baseId, row);
+        index(normalizedIdMap, baseId, row);
 
         const cName = cleanName(String(row.name));
         if (cName) {
+            guideNames.add(cName, row);
             const lc = cName.toLowerCase();
-            if (!nameMap.has(lc)) nameMap.set(lc, row);
+            index(nameMap, lc, row);
             const wordKey = lc.split(/\s+/).sort().join(' ');
-            if (!nameWordMap.has(wordKey)) nameWordMap.set(wordKey, row);
+            index(nameWordMap, wordKey, row);
         }
     }
 
-    const iptvFuse = new Fuse(matchChannels, {
-        keys: ['name', 'xmltv_id'],
-        threshold: 0.35,
-        includeScore: true
-    });
-
-    iptvOrgCache = { idMap, normalizedIdMap, nameMap, nameWordMap, iptvFuse, version: iptvOrgCacheVersion };
+    iptvOrgCache = { idMap, normalizedIdMap, nameMap, nameWordMap, guideNames, version: iptvOrgCacheVersion };
     emitLog(`EPG matching cache loaded: ${matchChannels.length} entries (${iptvOrgChannels.length} IPTV-org, ${guideChannels.length} guide), ${idMap.size} IDs, ${nameMap.size} names.`, 'info');
     return iptvOrgCache;
 }
@@ -121,7 +122,7 @@ export function normalizeId(id: string): string {
         .replace(/\.us[0-9]*$/i, '')
         .replace(/\(.*\)/g, '')
         .replace(/\[.*\]/g, '')
-        .replace(/[^a-zA-Z0-9]/g, '')
+        .replace(/[^\p{L}\p{N}]/gu, '')
         .toLowerCase();
 }
 
@@ -139,7 +140,8 @@ export function cleanName(name: string): string {
         .replace(/\b\d{3,4}p\b/gi, '')
         .replace(/\b(HD|FHD|SD|4K|HEVC|H264|H265|UHD|RAW|VIP|AUTO|FPS|1080|720)\b/gi, '')
         .replace(/\b(EAST|WEST|FEED)\b/gi, '')
-        .replace(/[^a-zA-Z0-9\s]/g, '')
+        .replace(/\+/g, ' Plus ')
+        .replace(/[^\p{L}\p{N}\s]/gu, '')
         .replace(/\s+/g, ' ')
         .trim();
 }
@@ -172,9 +174,6 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
         const isLocal = !url.startsWith('http');
 
         emitLog(`Processing source ${i + 1}/${epgUrls.length}: ${url}`, "info", true);
-
-        await db.execute({ sql: "DELETE FROM epg_programs WHERE source = ?", args: [url] });
-        await db.execute({ sql: "DELETE FROM epg_channels WHERE source = ?", args: [url] });
 
         try {
             // ... (rest of the try block remains mostly same, but we accumulate programCounts)
@@ -231,13 +230,11 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
 
             const commitBatch = async (table: 'channels' | 'programs', batch: any[]) => {
                 if (batch.length === 0) return;
-                const placeholders = batch.map(() => table === 'channels' ? "(?, ?, ?, ?)" : "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(",");
-                const sql = table === 'channels'
-                    ? `INSERT OR IGNORE INTO epg_channels (id, source, display_name, icon) VALUES ${placeholders}`
-                    : `INSERT INTO epg_programs (channel_id, source, start, stop, title, desc, sub_title, episode_num, category, rating, icon) VALUES ${placeholders}`;
-                await db.execute("BEGIN TRANSACTION");
-                await db.execute({ sql, args: batch.flat() });
-                await db.execute("COMMIT");
+                if (table === 'channels') {
+                    await persistProgrammes(url, batch, []);
+                } else {
+                    await persistProgrammes(url, [], batch);
+                }
             };
 
             parser.onopentag = (node: any) => {
@@ -290,24 +287,12 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
 
             parser.onclosetag = (tagName: string) => {
                 if (tagName === "channel" && currentChannel) {
-                    channelBatch.push([currentChannel.id, currentChannel.source, currentChannel.displayName, currentChannel.icon]);
+                    channelBatch.push(currentChannel);
                     currentChannel = null;
                     totalChannels++;
                 } else if (tagName === "programme" && currentProgram) {
                     const chId = currentProgram.channel;
-                    programBatch.push([
-                        chId,
-                        currentProgram.source,
-                        currentProgram.start,
-                        currentProgram.stop,
-                        currentProgram.title,
-                        currentProgram.desc,
-                        currentProgram.subTitle,
-                        currentProgram.episodeNum,
-                        currentProgram.category,
-                        currentProgram.rating,
-                        currentProgram.icon
-                    ]);
+                    programBatch.push({ ...currentProgram, channelId: chId });
 
                     programCounts[chId] = (programCounts[chId] || 0) + 1;
 
@@ -360,7 +345,6 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
     if (options.skipMatching) return programCounts;
 
     // Matching Logic...
-    // Matching Logic...
     const epgChannelsResult = await db.execute("SELECT id as _id, display_name as \"display-name\" FROM epg_channels");
     const allEpgChannels = epgChannelsResult.rows;
     const dbChannelsResult = await db.execute("SELECT * FROM channels");
@@ -386,7 +370,9 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
         const cleanDisplayName = cleanName(getText(c['display-name'])).toLowerCase();
         if (cleanDisplayName) {
             // Store by clean name for strict matching
-            if (!epgNameMap.has(cleanDisplayName)) {
+            if (epgNameMap.has(cleanDisplayName) && epgNameMap.get(cleanDisplayName)?._id !== c._id) {
+                epgNameMap.set(cleanDisplayName, null);
+            } else {
                 epgNameMap.set(cleanDisplayName, c);
             }
         }
@@ -400,38 +386,11 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
         let match: any = null;
         let matchType = "";
 
-        // 1. Confirm Existing Match
-        if (row.matched_epg_id) {
-            match = epgIdMap.get(String(row.matched_epg_id).toLowerCase());
-            if (match) {
-                matchType = row.match_type ? String(row.match_type) : "Confirmed Match";
-                if (!matchType.includes("(Confirmed)")) matchType += " (Confirmed)";
-            }
-        }
-
-        // 2. Manual Override (Highest priority for new matches)
-        if (!match && overrides.has(row.id)) {
-            const oid = String(overrides.get(row.id)).toLowerCase();
-            match = epgIdMap.get(oid);
-            if (match) matchType = "Manual Override";
-        }
-
-        // 3. IPTV-ORG Map (Verified)
-        if (!match && row.match_type && String(row.match_type).includes("IPTV-ORG Map")) {
-            // In this specific case, the matched_epg_id might NOT be in our epg_channels table 
-            // if we haven't grabbed that channel yet. 
-            // But if it IS there, we confirm it.
-            const mappedId = String(row.matched_epg_id).toLowerCase();
-            match = epgIdMap.get(mappedId);
-            if (match) {
-                matchType = "IPTV-ORG Map (Verified)";
-            } else {
-                // Keep the mapping even if we don't have EPG data for it yet
-                // But we can't "match" it against an epg_channel record that doesn't exist
-                // logic remains: epg_programs will be empty, but channel has a reference ID.
-                match = { _id: row.matched_epg_id, 'display-name': row.name };
-                matchType = row.match_type as string;
-            }
+        // A previous automatic assignment is evidence from an older catalogue.
+        if (overrides.has(row.id)) {
+            const id = String(overrides.get(row.id));
+            match = epgIdMap.get(id.toLowerCase()) || { _id: id };
+            matchType = "Manual Override";
         }
 
         // 4. Exact ID Match (O(1))
@@ -452,10 +411,11 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
         }
 
         // 7. Fuzzy Name Match (Fuse.js)
-        if (!match && cleanDbName) {
+        if (!match && cleanDbName && !epgNameMap.has(cleanDbName)) {
             // Search using the CLEAN name for better accuracy
             const results = fuse.search(cleanName(row.name as string));
-            if (results.length > 0 && (results[0].score as number) <= 0.3) {
+            if (results.length > 0 && (results[0].score as number) <= 0.3 &&
+                !results.some(r => r.item._id !== results[0].item._id && r.score! - results[0].score! < 0.05)) {
                 match = results[0].item;
                 matchType = `Fuzzy (${results[0].score?.toFixed(2)})`;
             }
@@ -488,7 +448,7 @@ export function calculateMatchScore(
     ch: any,
     candidate: any,
     type: string,
-    fuseScore = 1.0
+    nameError = 1.0
 ): { score: number; reason: string } {
     let score = 0;
     let reason = "";
@@ -497,6 +457,9 @@ export function calculateMatchScore(
     if (type === 'exact_id') {
         score += 0.90;
         reason = "Exact ID Match";
+    } else if (type === 'rebrand') {
+        score = 0.95;
+        reason = 'Verified station rename';
     } else if (type === 'normalized_id') {
         score += 0.85;
         reason = "Normalized ID Match";
@@ -510,72 +473,68 @@ export function calculateMatchScore(
         score += 0.75;
         reason = "Word-Order Name Match";
     } else if (type === 'fuzzy') {
-        const similarity = 1 - fuseScore;
+        const similarity = 1 - nameError;
         score += 0.75 * similarity;
-        reason = `Fuzzy Name Match (${fuseScore.toFixed(2)})`;
+        reason = `Fuzzy Name Match (${Math.round(similarity * 100)}% similar)`;
     }
 
-    // Additional signals:
-    
-    // Country / Language Matching
-    const channelNameUpper = String(ch.name || '').toUpperCase();
-    const groupNameUpper = String(ch.group_title || '').toUpperCase();
-    
-    const countries = ['US', 'USA', 'UK', 'GB', 'CA', 'CANADA', 'FR', 'FRANCE', 'DE', 'GERMANY', 'ES', 'SPAIN', 'MX', 'MEXICO', 'IT', 'ITALY'];
-    let streamCountry = '';
-    
-    for (const country of countries) {
-        const regex = new RegExp(`\\b${country}\\b`, 'i');
-        if (regex.test(channelNameUpper) || regex.test(groupNameUpper)) {
-            streamCountry = country;
-            break;
+    const country = streamCountry(ch);
+    const region = guideCountry(String(candidate.xmltv_id || ''));
+    if (country && region) {
+        if (country !== region) {
+            score -= 0.40;
+            reason += ' - Country Mismatch';
+        } else if (type !== 'fuzzy') {
+            score += 0.25;
+            reason += ' + Country Match';
+        }
+    } else if (country && type !== 'fuzzy') {
+        const languages: Record<string, string> = { US:'EN', GB:'EN', CA:'EN', FR:'FR', DE:'DE', ES:'ES', MX:'ES' };
+        if (languages[country] === String(candidate.lang || '').toUpperCase()) {
+            score += 0.15;
+            reason += ' + Lang Match';
         }
     }
-    
-    const xmltvIdUpper = String(candidate.xmltv_id || '').toUpperCase();
-    const candidateLangUpper = String(candidate.lang || '').toUpperCase();
-    
-    if (streamCountry) {
-        let epgCountry = '';
-        for (const country of countries) {
-            if (xmltvIdUpper.endsWith('.' + country) || xmltvIdUpper.includes('_' + country)) {
-                epgCountry = country;
-                break;
-            }
-        }
-        
-        if (epgCountry) {
-            if (epgCountry === streamCountry || 
-                (streamCountry === 'US' && epgCountry === 'USA') ||
-                (streamCountry === 'USA' && epgCountry === 'US') ||
-                (streamCountry === 'UK' && epgCountry === 'GB') ||
-                (streamCountry === 'GB' && epgCountry === 'UK')) {
-                score += 0.25;
-                reason += " + Country Match";
-            } else {
-                score -= 0.40;
-                reason += " - Country Mismatch";
-            }
-        } else {
-            const isLangMatch = (streamCountry === 'US' || streamCountry === 'USA' || streamCountry === 'UK' || streamCountry === 'GB' || streamCountry === 'CA') && candidateLangUpper === 'EN' ||
-                                (streamCountry === 'FR' || streamCountry === 'FRANCE') && candidateLangUpper === 'FR' ||
-                                (streamCountry === 'DE' || streamCountry === 'GERMANY') && candidateLangUpper === 'DE' ||
-                                (streamCountry === 'ES' || streamCountry === 'SPAIN' || streamCountry === 'MX' || streamCountry === 'MEXICO') && candidateLangUpper === 'ES';
-            if (isLangMatch) {
-                score += 0.15;
-                reason += " + Lang Match";
-            }
-        }
+    if (type !== 'exact_id' && conflictingFeed(ch, candidate)) {
+        score = Math.min(score, 0.30);
+        reason += ' - Feed Mismatch';
     }
-
+    // Even an identical display name can be an old provider alias. Avoid
+    // redirecting one canonical station ID to a different station on name alone.
+    const playlistId = String(ch.tvg_id || '');
+    const guideId = String(candidate.xmltv_id || '');
+    if (type !== 'exact_id' && type !== 'rebrand' && country && region && guideCountry(playlistId) &&
+        normalizeId(playlistId) !== normalizeId(guideId) &&
+        (type === 'fuzzy' || (playlistId.includes('@') && guideId.includes('@')))) {
+        score = Math.min(score, 0.55);
+        reason += ' - Different station ID';
+    }
     return { score, reason };
+}
+
+type RankedMatch = { candidate: any; score: number; reason: string };
+
+export function chooseMatch(options: RankedMatch[], tvgId: string) {
+    const ranked = options.sort((a, b) => b.score - a.score ||
+        a.candidate.xmltv_id.localeCompare(b.candidate.xmltv_id));
+    const exact = ranked.find(r => r.candidate.xmltv_id.toLowerCase() === tvgId && r.score >= 0.58);
+    const [first, second] = ranked;
+    if (!first) return { match: null, reason: 'No candidate' };
+    const winner = exact || first;
+    if (!exact && (first.score < 0.58 || (second && first.score - second.score < 0.05))) {
+        const evidence = ranked.slice(0, 2).map(r =>
+            r.candidate.xmltv_id + ' (' + r.score.toFixed(2) + ', ' + r.reason + ')');
+        return { match: null, reason: 'Review: ' + evidence.join(' / ') };
+    }
+    return { match: winner.candidate, reason: 'Score: ' + winner.score.toFixed(2) + ' (' + winner.reason + ')' };
 }
 
 /**
  * Match all channels in the database against IPTV-ORG metadata using a weighted scoring model.
  */
 export async function matchChannelsToIptvOrg(
-    onMatch?: (newlyMatchedIds: string[]) => void
+    onMatch?: (newlyMatchedIds: string[]) => void | Promise<void>,
+    cancelled: () => boolean = () => false
 ): Promise<number> {
     emitLog("Starting full channel matching against IPTV-ORG metadata (Weighted Scoring Model)...", "info");
     const GRAB_BATCH_SIZE = 25; // Fire onMatch callback every N new matches
@@ -587,15 +546,17 @@ export async function matchChannelsToIptvOrg(
         emitLog("No channels found in database to match.", "warning");
         return 0;
     }
-    const matchingChannels = dedupeChannelsForDisplay(dbChannels as any[]);
-    const duplicateCount = dbChannels.length - matchingChannels.length;
-    if (duplicateCount > 0) {
-        emitLog(`Skipping ${duplicateCount} duplicate channel entries during matching.`, "info");
-    }
+    const matchingChannels = dbChannels;
+    // Identical guide IDs may serve multiple playlist rows. Write every row
+    // (including its own override) and deduplicate downloads in PipelineQueue.
 
     // 2. Get IPTV-ORG metadata from cache
     const cache = await ensureIptvOrgCache();
-    const { idMap, normalizedIdMap, nameMap, nameWordMap, iptvFuse } = cache;
+    const { idMap, normalizedIdMap, nameMap, nameWordMap, guideNames } = cache;
+    if (!idMap.size) {
+        emitLog('No guide catalogue available. Keeping existing matches.', 'warning');
+        return matchingChannels.filter(ch => ch.matched_epg_id).length;
+    }
 
     let matchedCount = 0;
     const pendingGrabIds: string[] = [];
@@ -642,120 +603,91 @@ export async function matchChannelsToIptvOrg(
 
     // Accumulate batch DB writes
     let matchUpdates: { sql: string; args: any[] }[] = [];
-    let numberUpdates: { sql: string; args: any[] }[] = [];
 
     for (let i = 0; i < total; i++) {
+        if (cancelled()) {
+            clearIptvOrgCache();
+            throw new Error('Sync cancelled by user');
+        }
         const ch = matchingChannels[i];
-        const tvgId = String(ch.tvg_id || '').toLowerCase();
+        const tvgId = String(ch.tvg_id || '').trim().toLowerCase();
         const chanName = String(ch.name || '').substring(0, 30);
 
         // Candidates map: xmltv_id -> { candidate, score, reason }
         const candidates = new Map<string, { candidate: any; score: number; reason: string }>();
 
-        const addCandidate = (candidate: any, type: string, fuseScore = 1.0) => {
-            if (!candidate || !candidate.xmltv_id) return;
-            const res = calculateMatchScore(ch, candidate, type, fuseScore);
+        const addCandidate = (candidate: any, type: string, nameError = 1.0) => {
+            if (Array.isArray(candidate)) {
+                for (const row of candidate) addCandidate(row, type, nameError);
+                return;
+            }
+            if (!candidate?.xmltv_id) return;
+            const res = calculateMatchScore(ch, candidate, type, nameError);
             const existing = candidates.get(candidate.xmltv_id);
             if (!existing || res.score > existing.score) {
                 candidates.set(candidate.xmltv_id, { candidate, score: res.score, reason: res.reason });
             }
         };
 
-        // Manual Override (always gets high priority)
-        if (overrides.has(ch.id)) {
-            const oid = String(overrides.get(ch.id)).toLowerCase();
-            if (idMap.has(oid)) {
-                candidates.set(oid, { candidate: idMap.get(oid), score: 10.0, reason: "Manual Override" });
-            }
-        }
-
-        // Existing Confirmed Match
-        if (ch.matched_epg_id) {
-            const meid = String(ch.matched_epg_id).toLowerCase();
-            if (idMap.has(meid)) {
-                let reason = ch.match_type ? String(ch.match_type) : "Confirmed Match";
-                if (!reason.includes("(Confirmed)")) reason += " (Confirmed)";
-                candidates.set(meid, { candidate: idMap.get(meid), score: 5.0, reason });
-            }
-        }
-
-        // 1. Exact tvg-id match
+        const override = String(overrides.get(ch.id) || '');
         if (tvgId && idMap.has(tvgId)) {
             addCandidate(idMap.get(tvgId), 'exact_id');
-        }
-
-        // 2. Normalized tvg-id match
-        if (tvgId) {
-            const baseId = normalizeId(tvgId);
-            if (baseId && normalizedIdMap.has(baseId)) {
-                addCandidate(normalizedIdMap.get(baseId), 'normalized_id');
-            }
-        }
-
-        // 3. tvg_name match
-        if (ch.tvg_name) {
-            const cTvgName = cleanName(String(ch.tvg_name)).toLowerCase();
-            if (cTvgName && nameMap.has(cTvgName)) {
-                addCandidate(nameMap.get(cTvgName), 'exact_name');
-            }
-            const baseTvgName = normalizeId(String(ch.tvg_name));
-            if (baseTvgName && normalizedIdMap.has(baseTvgName)) {
-                addCandidate(normalizedIdMap.get(baseTvgName), 'normalized_id');
-            }
-        }
-
-        // 4. Exact Name match
-        const cName = cleanName(String(ch.name || '')).toLowerCase();
-        if (cName && nameMap.has(cName)) {
-            addCandidate(nameMap.get(cName), 'exact_name');
-        }
-
-        // 5. Word-order agnostic name match
-        if (cName) {
-            const wordKey = cName.split(/\s+/).sort().join(' ');
-            if (nameWordMap.has(wordKey)) {
-                addCandidate(nameWordMap.get(wordKey), 'word_order');
-            }
-        }
-
-        // 6. Fuzzy Name match (Fuse.js) — only if no high-confidence match (score >= 0.80) found yet
-        let currentBest = 0;
-        for (const c of candidates.values()) {
-            if (c.score > currentBest) currentBest = c.score;
-        }
-
-        if (currentBest < 0.80) {
-            const cNameClean = cleanName(String(ch.name || ''));
-            if (cNameClean) {
-                const fuzzyResults = iptvFuse.search(cNameClean);
-                for (const r of fuzzyResults.slice(0, 3)) {
-                    if ((r.score as number) <= 0.40) {
-                        addCandidate(r.item, 'fuzzy', r.score as number);
-                    }
+        } else if (!override) {
+            // 2. Normalized tvg-id match
+            if (tvgId) {
+                const baseId = normalizeId(tvgId);
+                if (baseId && normalizedIdMap.has(baseId)) {
+                    addCandidate(normalizedIdMap.get(baseId), 'normalized_id');
                 }
             }
-        }
 
-        // Find the candidate with the highest score
-        let bestMatch: any = null;
-        let bestScore = -999.0;
-        let bestReason = "";
-
-        for (const [xmltvId, item] of candidates.entries()) {
-            if (item.score > bestScore) {
-                bestScore = item.score;
-                bestMatch = item.candidate;
-                bestReason = item.reason;
+            // 3. tvg_name match
+            if (ch.tvg_name) {
+                const cTvgName = cleanName(String(ch.tvg_name)).toLowerCase();
+                if (cTvgName && nameMap.has(cTvgName)) {
+                    addCandidate(nameMap.get(cTvgName), 'exact_name');
+                }
+                const baseTvgName = normalizeId(String(ch.tvg_name));
+                if (baseTvgName && normalizedIdMap.has(baseTvgName)) {
+                    addCandidate(normalizedIdMap.get(baseTvgName), 'normalized_id');
+                }
             }
-        }
 
-        const matched = bestMatch && bestScore >= 0.58;
-        const matchedEpgId = matched ? bestMatch.xmltv_id : "";
-        const matchReason = matched ? (bestScore >= 5.0 ? bestReason : `Score: ${bestScore.toFixed(2)} (${bestReason})`) : "";
+            // 4. Exact Name match
+            const cName = cleanName(String(ch.name || '')).toLowerCase();
+            const renamed = rebrandedGuide(ch, [cName, cleanName(String(ch.tvg_name || ''))], idMap);
+            if (renamed) addCandidate(renamed, 'rebrand');
+            if (cName && nameMap.has(cName)) {
+                addCandidate(nameMap.get(cName), 'exact_name');
+            }
+
+            // 5. Word-order agnostic name match
+            if (cName) {
+                const wordKey = cName.split(/\s+/).sort().join(' ');
+                if (nameWordMap.has(wordKey)) {
+                    addCandidate(nameWordMap.get(wordKey), 'word_order');
+                }
+            }
+
+            // 6. Fuzzy name match — only if no high-confidence match (score >= 0.80) found yet
+            let currentBest = 0;
+            for (const c of candidates.values()) {
+                if (c.score > currentBest) currentBest = c.score;
+            }
+
+            if (currentBest < 0.80 && cName) {
+                guideNames.search(cName, (row, error) => addCandidate(row, 'fuzzy', error));
+            }
+
+        }
+        const decision = chooseMatch([...candidates.values()], tvgId);
+        const bestMatch = override ? idMap.get(String(override).toLowerCase()) : decision.match;
+        const matchedEpgId = override || bestMatch?.xmltv_id || null;
+        const matched = !!matchedEpgId;
+        const matchReason = override ? 'Manual Override' : decision.reason;
 
         // Handle auto-numbering
         let channelNumber = ch.channel_number;
-        const originalChannelNumber = channelNumber;
         
         if (numberingMode !== 'list' || !channelNumber) {
             if (numberingMode === 'auto-group' || numberingMode === 'custom-ranges') {
@@ -774,10 +706,10 @@ export async function matchChannelsToIptvOrg(
         // Batch DB writes
         if (matched) {
             matchedCount++;
-            if (onMatch && matchedEpgId && ch.enabled === 1 && bestMatch.site && bestMatch.site_id) {
+            if (onMatch && matchedEpgId && ch.enabled === 1 && bestMatch?.grab_capable) {
                 pendingGrabIds.push(matchedEpgId);
                 if (pendingGrabIds.length >= GRAB_BATCH_SIZE) {
-                    onMatch([...pendingGrabIds]);
+                    await onMatch([...pendingGrabIds]);
                     pendingGrabIds.length = 0;
                 }
             }
@@ -786,10 +718,10 @@ export async function matchChannelsToIptvOrg(
                 sql: "UPDATE channels SET matched_epg_id = ?, match_type = ?, channel_number = ? WHERE id = ?",
                 args: [matchedEpgId, matchReason, channelNumber, ch.id]
             });
-        } else if (channelNumber !== originalChannelNumber) {
-            numberUpdates.push({
-                sql: "UPDATE channels SET channel_number = ? WHERE id = ?",
-                args: [channelNumber, ch.id]
+        } else {
+            matchUpdates.push({
+                sql: "UPDATE channels SET matched_epg_id = NULL, match_type = ?, channel_number = ? WHERE id = ?",
+                args: [matchReason, channelNumber, ch.id]
             });
         }
 
@@ -798,11 +730,6 @@ export async function matchChannelsToIptvOrg(
             await executeBatchUpdates(matchUpdates);
             matchUpdates = [];
         }
-        if (numberUpdates.length >= UPDATE_BATCH_SIZE) {
-            await executeBatchUpdates(numberUpdates);
-            numberUpdates = [];
-        }
-
         // Progress updates
         if ((i + 1) % 20 === 0 || i === total - 1) {
             const unmatchedCount = (i + 1) - matchedCount;
@@ -815,11 +742,10 @@ export async function matchChannelsToIptvOrg(
 
     // Flush remaining batched writes
     if (matchUpdates.length > 0) await executeBatchUpdates(matchUpdates);
-    if (numberUpdates.length > 0) await executeBatchUpdates(numberUpdates);
 
     // Flush remaining grab IDs
     if (onMatch && pendingGrabIds.length > 0) {
-        onMatch([...pendingGrabIds]);
+        await onMatch([...pendingGrabIds]);
         pendingGrabIds.length = 0;
     }
 
@@ -834,16 +760,7 @@ export async function matchChannelsToIptvOrg(
 
 async function executeBatchUpdates(updates: { sql: string; args: any[] }[]) {
     if (updates.length === 0) return;
-    try {
-        await db.execute('BEGIN TRANSACTION');
-        for (const u of updates) {
-            await db.execute({ sql: u.sql, args: u.args });
-        }
-        await db.execute('COMMIT');
-    } catch (err: any) {
-        emitLog(`Batch update failed: ${err.message}`, "error");
-        try { await db.execute('ROLLBACK'); } catch (_) {}
-    }
+    await db.batch(updates, 'write');
 }
 
 
@@ -863,41 +780,21 @@ export async function cleanupEpgData(): Promise<{ expiredRemoved: number, orphan
     });
     const expiredRemoved = expiredResult.rowsAffected || 0;
 
-    // 2. Get the list of valid EPG IDs (enabled + matched channels)
-    const validIdsResult = await db.execute(`
-        SELECT DISTINCT COALESCE(mo.epg_id, c.matched_epg_id) as epg_id
-        FROM channels c
-        LEFT JOIN manual_overrides mo ON c.id = mo.channel_id
-        WHERE c.enabled = 1
-        AND (mo.epg_id IS NOT NULL OR c.matched_epg_id IS NOT NULL)
-    `);
-    const validIds = validIdsResult.rows.map(r => String(r.epg_id));
-
-    // 3. Remove orphaned programs (channels that don't exist or are disabled/unmatched)
-    let orphanedRemoved = 0;
-    if (validIds.length > 0) {
-        const placeholders = validIds.map(() => '?').join(',');
-        const orphanedResult = await db.execute({
-            sql: `DELETE FROM epg_programs WHERE channel_id NOT IN (${placeholders})`,
-            args: validIds
-        });
-        orphanedRemoved = orphanedResult.rowsAffected || 0;
-    } else {
-        // No valid channels, remove all program data
-        const orphanedResult = await db.execute(`DELETE FROM epg_programs`);
-        orphanedRemoved = orphanedResult.rowsAffected || 0;
-    }
-
-    // 4. Remove orphaned EPG channels
-    if (validIds.length > 0) {
-        const placeholders = validIds.map(() => '?').join(',');
-        await db.execute({
-            sql: `DELETE FROM epg_channels WHERE id NOT IN (${placeholders})`,
-            args: validIds
-        });
-    } else {
-        await db.execute(`DELETE FROM epg_channels`);
-    }
+    // Keep enabled direct feeds available for rematching, including after a
+    // conditional HTTP 304 when the provider will not send its catalogue again.
+    const matchedIds = `
+        SELECT COALESCE(m.epg_id, c.matched_epg_id)
+        FROM channels c LEFT JOIN manual_overrides m ON c.id = m.channel_id
+        WHERE c.enabled = 1 AND COALESCE(m.epg_id, c.matched_epg_id, '') <> ''
+    `;
+    const enabledSources = 'SELECT key FROM sources WHERE enabled = 1';
+    const orphaned = await db.execute(`
+        DELETE FROM epg_programs WHERE channel_id NOT IN (${matchedIds})
+        AND source NOT IN (${enabledSources})`);
+    const orphanedRemoved = orphaned.rowsAffected || 0;
+    await db.execute(`
+        DELETE FROM epg_channels WHERE id NOT IN (${matchedIds})
+        AND source NOT IN (${enabledSources})`);
 
     if (expiredRemoved > 0 || orphanedRemoved > 0) {
         emitLog(`Cleanup complete: ${expiredRemoved} expired programs, ${orphanedRemoved} orphaned entries removed.`, "success");

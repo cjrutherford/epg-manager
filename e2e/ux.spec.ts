@@ -440,3 +440,92 @@ test.describe('UX guardrails — playlist sources', () => {
         expect(after.map((source: any) => source.key)).not.toContain(`playlist:${temp}`);
     });
 });
+
+test('guide recovery keeps a manual link across reload and retries only its guide', async ({ page }) => {
+    const { createClient } = await import('@libsql/client');
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const dir = path.resolve('.e2e-fixture');
+    const site = 'recovery.test';
+    const configDir = path.join(dir, 'iptv-org-epg', 'sites', site);
+    const db = createClient({ url: 'file:' + path.join(dir, 'local.db') });
+    const row = page.locator('tbody tr').filter({ hasText: 'Zeta Unmatched Stream' });
+    try {
+        await signIn(page);
+        await db.execute(`INSERT INTO epg_channels(id, display_name, source)
+            VALUES ('recovery.guide', 'Zeta Unmatched Stream HD', 'fixture:guide')`);
+        await page.goto('/admin/diagnostics');
+        await row.getByRole('button', { name: 'Rematch' }).click();
+        await expect(page.locator('.result-name')).toHaveText('Zeta Unmatched Stream HD');
+        await page.getByRole('button', { name: 'Link channel' }).click();
+        await expect(row).toContainText('Manual Override');
+        await expect(row.getByText('Check sources')).toBeVisible();
+
+        // The source becomes available after linking. Point the real worker
+        // at the fixture API so the test never needs an external provider.
+        fs.mkdirSync(configDir, { recursive: true });
+        fs.writeFileSync(path.join(configDir, site + '.config.js'), `module.exports = {
+            site: '${site}', url: 'http://127.0.0.1:45210/api/health',
+            parser: ({ date }) => [{ title: 'Recovery programme', start: date.startOf('day'),
+                stop: date.startOf('day').add(1, 'day') }]
+        }`);
+        await db.execute(`INSERT INTO epg_source_channels(source_key,provider,name,xmltv_id,site,site_id)
+            VALUES ('fixture:guide','fixture','Recovery station','recovery.guide','recovery.test','42')`);
+        await page.reload();
+        await expect(row).toContainText('Manual Override');
+        const response = page.waitForResponse(r => r.url().endsWith('/api/grab/retry'));
+        await row.getByRole('button', { name: 'Retry guide' }).click();
+        expect(await (await response).json()).toMatchObject({ attempts: 1, successful: 1, completed: 1 });
+        await expect(row).toContainText('Full coverage');
+        await expect(row.getByText('Retry guide')).toHaveCount(0);
+    } finally {
+        await db.batch([
+            "DELETE FROM manual_overrides WHERE channel_id='zzz.test'",
+            "DELETE FROM epg_source_channels WHERE site='recovery.test'",
+            "DELETE FROM epg_channels WHERE id='recovery.guide'",
+            "DELETE FROM epg_programs WHERE channel_id='recovery.guide'",
+            "DELETE FROM channel_grab_status WHERE xmltv_id='recovery.guide'",
+            "DELETE FROM channel_site_status WHERE xmltv_id='recovery.guide'",
+            "DELETE FROM site_status WHERE site='recovery.test'",
+            "DELETE FROM grab_logs WHERE site='recovery.test'"
+        ], 'write');
+        db.close();
+        fs.rmSync(configDir, { recursive: true, force: true });
+    }
+});
+
+test('dashboard opens the matching worklist with the same enabled channel count', async ({ page }) => {
+    await signIn(page);
+    await expect(page.locator('.signal-value')).toContainText('80%');
+    await page.getByRole('link', { name: 'Review unmatched' }).click();
+    const rows = page.locator('tbody tr');
+    await expect(rows).toHaveCount(2);
+    await expect(page.getByLabel('Enabled only')).toBeChecked();
+    await expect(page.getByRole('button', { name: /2 Unmatched/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByLabel('Enabled only').uncheck();
+    await expect(rows).toHaveCount(4);
+    await page.getByRole('button', { name: /8 Matched/ }).click();
+    await page.getByRole('searchbox').fill('AAA Test');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('AAA Test Network');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator('.sidebar-overlay')).toHaveCount(0);
+    await page.locator('.hamburger').click();
+    await page.locator('.sidebar-nav a[href*="dashboard"]').click();
+    await expect(page.locator('.sidebar-overlay')).toHaveCount(0);
+    await expect(page.locator('.signal-value')).toBeVisible();
+});
+
+test('guide filters page large playlists and reset to the first search result', async ({ page }) => {
+    await signIn(page);
+    await page.route('**/api/match/analysis', route => route.fulfill({ json: {
+        channels: Array.from({length: 105}, (_, id) => ({id: String(id), name: 'Station ' + id, enabled: 1}))
+    } }));
+    await page.goto('/admin/diagnostics');
+    await expect(page.locator('tbody tr')).toHaveCount(50);
+    await page.getByRole('button', {name: 'Next', exact:true}).click();
+    await expect(page.locator('tbody tr').first()).toContainText('Station 50');
+    await page.getByRole('searchbox').fill('Station 104');
+    await expect(page.locator('tbody tr')).toHaveCount(1);
+    await expect(page.locator('tbody tr')).toContainText('Station 104');
+});

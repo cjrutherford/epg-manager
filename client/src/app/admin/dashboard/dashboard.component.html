@@ -1,5 +1,5 @@
 <div class="dashboard">
-    <app-page-header title="Dashboard" subtitle="System health, and the actions that keep it current."></app-page-header>
+    <app-page-header title="Dashboard" subtitle="Channel coverage, guide updates and system health."></app-page-header>
 
     @if (hasReliabilityNotice) {
     <div class="reliability-notice" [class.reliability-notice--danger]="!!loadError" role="status">
@@ -35,104 +35,84 @@
     <app-skeleton variant="cards" [rows]="3" label="Loading dashboard"></app-skeleton>
     } @else {
 
-    <app-setup-checklist
-        [hasSource]="!!dataState?.hasPlaylist || !!dataState?.hasChannels"
-        [hasChannels]="!!dataState?.hasChannels"
-        [hasPrograms]="!!dataState?.hasPrograms"
-        [hasWatched]="hasWatched"
-        (runSync)="runFullSync()"></app-setup-checklist>
+    <ng-template #setup>
+        <app-setup-checklist [hasSource]="hasSourceConfigured" [hasChannels]="hasChannels"
+            [hasPrograms]="!!dataState?.hasPrograms" [hasWatched]="hasWatched"
+            (runSync)="runFullSync()"></app-setup-checklist>
+    </ng-template>
+    @if (!hasChannels || !dataState?.hasPrograms) {
+        <ng-container *ngTemplateOutlet="setup"></ng-container>
+    }
 
-    <!-- Version & Update -->
-    <div class="glass-card" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:24px;padding:16px 20px;">
-        <div style="display:flex;align-items:center;gap:10px;">
-            <lucide-icon name="tag" class="icon"></lucide-icon>
-            <span class="text-secondary" style="font-size:0.85em;">Version</span>
-            <strong>{{ versionInfo?.version || '...' }}</strong>
-            @if (versionInfo?.commit) {
-                <code style="font-size:0.75em;opacity:0.7;">{{ versionInfo?.commit | slice:0:7 }}</code>
-            }
+    <section class="guide-console glass-card" aria-labelledby="guide-title">
+        <div class="signal-panel">
+            <div class="signal-label">
+                <h2 id="guide-title">Guide matching</h2>
+                <span class="signal-total">{{ stats?.channels?.enabled || 0 }} enabled channels</span>
+            </div>
+            <div class="signal-value">
+                <strong>{{ matchPercent === null ? '—' : matchPercent + '%' }}</strong>
+                <span>{{ stats?.channels?.matched || 0 }} matched</span>
+            </div>
+            <div class="signal-track" aria-hidden="true">
+                <div [style.width.%]="matchPercent || 0"></div>
+            </div>
+            <div class="signal-footer">
+                <span>{{ unmatched }} unmatched</span>
+                <a routerLink="/admin/diagnostics" [queryParams]="{ filter: unmatched ? 'unmatched' : 'all', enabled: '1' }">
+                    {{ unmatched ? 'Review unmatched' : 'Review guide' }}
+                    <lucide-icon name="chevron-right" class="icon"></lucide-icon>
+                </a>
+            </div>
         </div>
-        <span style="flex:1"></span>
-        @if (checkingUpdate) {
-            <span class="text-secondary" style="font-size:0.85em;">Checking for updates…</span>
-        } @else if (updateInfo?.updateAvailable) {
-            <span class="badge badge-warning">Update {{ updateInfo?.latest }} available</span>
-            <a [href]="updateInfo?.releaseUrl" target="_blank" class="btn btn-secondary small-btn">Release notes</a>
-            <button class="btn btn-secondary small-btn" (click)="copyPullCommand()">Copy pull</button>
-            @if (updateInfo?.inContainerUpgradeEnabled) {
-                <button class="btn btn-primary small-btn" (click)="applyUpdate()" [disabled]="applyingUpdate">{{ applyingUpdate ? 'Pulling…' : 'One-click pull' }}</button>
-            }
-        } @else if (updateInfo?.latest) {
-            <span class="badge badge-success">Up to date ({{ updateInfo?.latest }})</span>
-        }
-        <code style="font-size:0.75em;background:rgba(0,0,0,0.3);padding:4px 8px;border-radius:4px;">ghcr.io/cjrutherford/epg-manager:{{ versionInfo?.version || 'pinned' }}</code>
-    </div>
+        <div class="action-grid">
+            <button type="button" class="action-card primary-action" (click)="runFullSync()" [disabled]="!hasSourceConfigured">
+                <lucide-icon name="refresh-cw" class="icon action-icon" aria-hidden="true"></lucide-icon>
+                <span class="action-title">Run full sync</span>
+                <span class="action-desc">{{ !hasSourceConfigured ? 'Add a source first' : jobRunning ? 'Will queue behind the running job' : 'Refresh playlists, matches and guide' }}</span>
+            </button>
+            <button type="button" class="action-card" (click)="grabMissing()" [disabled]="!hasChannels">
+                <lucide-icon name="satellite" class="icon action-icon" aria-hidden="true"></lucide-icon>
+                <span class="action-title">Fetch guide data</span>
+                <span class="action-desc">{{ !hasChannels ? 'Sync channels first' : jobRunning ? 'Will queue behind the running job' : 'Refresh matched channels only' }}</span>
+            </button>
+            <button type="button" class="action-card" (click)="rebuildFiles()" [disabled]="!hasChannels">
+                <lucide-icon name="package" class="icon action-icon" aria-hidden="true"></lucide-icon>
+                <span class="action-title">Rebuild output files</span>
+                <span class="action-desc">{{ !hasChannels ? 'Sync channels first' : jobRunning ? 'Will queue behind the running job' : 'Regenerate M3U and XMLTV files' }}</span>
+            </button>
+        </div>
+    </section>
 
     <!-- Stats -->
     <div class="stat-grid">
         <app-stat tone="primary" [value]="stats?.channels?.enabled || 0" label="Enabled channels"
-            [detail]="(stats?.channels?.total || 0) + ' total · ' + (stats?.channels?.matched || 0) + ' matched'"></app-stat>
+            [detail]="(stats?.channels?.total || 0) + ' in playlist'"></app-stat>
         <app-stat tone="success" [value]="stats?.programs?.total || 0" label="Guide programmes"
             [detail]="(stats?.programs?.channels || 0) + ' channels · ' + (stats?.programs?.enriched || 0) + ' enriched'"></app-stat>
         <app-stat [tone]="healthTone" [value]="health?.status || 'unknown'" label="System status"
             [detail]="'Uptime: ' + formatUptime(health?.uptime || 0)"></app-stat>
-    </div>    <!-- Actions -->
-    <div class="actions-section">
-        <h2>Actions</h2>
-        <div class="action-grid">
-            <!-- Buttons, not divs: these were unreachable by keyboard entirely.
-                 Sync, grab and rebuild queue behind a running job rather than
-                 being refused, so they say so instead of looking broken. Reset
-                 is genuinely refused mid-sync, so it is disabled and explains
-                 itself rather than failing with a 409 after the fact. -->
-            <button type="button" class="glass-card action-card" (click)="runFullSync()" [disabled]="jobRunning"
-                [disabled]="!hasSourceConfigured">
-                <lucide-icon name="refresh-cw" class="icon icon--lg action-icon" aria-hidden="true"></lucide-icon>
-                <div class="action-title">Run full sync</div>
-                <div class="action-desc">
-                    @if (!hasSourceConfigured) { Add a source first }
-                    @else if (jobRunning) { Will queue behind the running job }
-                    @else { Playlist → Match → Fetch guide → Enrich → Publish }
-                </div>
-            </button>
-            <button type="button" class="glass-card action-card" (click)="grabMissing()" [disabled]="jobRunning"
-                [disabled]="!hasChannels">
-                <lucide-icon name="satellite" class="icon icon--lg action-icon" aria-hidden="true"></lucide-icon>
-                <div class="action-title">Fetch guide data</div>
-                <div class="action-desc">
-                    @if (!hasChannels) { Sync channels first }
-                    @else if (jobRunning) { Will queue behind the running job }
-                    @else { Fetch guide data for matched channels }
-                </div>
-            </button>
-            <button type="button" class="glass-card action-card" (click)="rebuildFiles()" [disabled]="jobRunning"
-                [disabled]="!hasChannels">
-                <lucide-icon name="package" class="icon icon--lg action-icon" aria-hidden="true"></lucide-icon>
-                <div class="action-title">Rebuild output files</div>
-                <div class="action-desc">
-                    @if (!hasChannels) { Sync channels first }
-                    @else if (jobRunning) { Will queue behind the running job }
-                    @else { Regenerate M3U and XMLTV files }
-                </div>
-            </button>
-            <button type="button" class="glass-card action-card danger-card"
-                    [disabled]="jobRunning"
-                    [attr.aria-describedby]="jobRunning ? 'reset-unavailable' : null"
-                    (click)="openResetModal()">
-                <lucide-icon name="siren" class="icon icon--lg action-icon" aria-hidden="true"></lucide-icon>
-                <div class="action-title text-danger">Reset data</div>
-                <div class="action-desc" id="reset-unavailable">
-                    @if (jobRunning) { Unavailable while a sync is running — cancel it first }
-                    @else { Choose what to clear — guide, your data, or caches }
-                </div>
-            </button>
-        </div>
     </div>
-
     <!-- Schedule Info -->
     @if (jobStatus) {
     <div class="glass-card schedule-card">
-        <h3>Scheduled Jobs</h3>
+        <div class="schedule-heading">
+            <h3>{{ jobRunning ? 'Sync in progress' : 'Sync activity' }}</h3>
+            @if (jobRunning) {
+            <span class="run-state">{{ currentStageLabel }} · {{ syncElapsed }}</span>
+            } @else if (jobStatus.endTime) {
+            <span class="text-secondary">Last run {{ jobStatus.cancelRequested ? 'cancelled' : jobStatus.error ? 'failed' : 'completed' }} · {{ jobStatus.endTime | date:'medium' }}</span>
+            }
+        </div>
+        @if (jobStatus.schedule?.nextRunAt) {
+        <div class="stat-row"><span>Next update</span><strong>{{ jobStatus.schedule.nextRunAt | date:'medium' }}</strong></div>
+        }
+        @if (!jobRunning && jobStatus.stats?.grab; as grab) {
+        <div class="stat-row">
+            <span>Last guide fetch</span>
+            <a routerLink="/admin/diagnostics" [queryParams]="{filter: 'gaps'}">{{ grab.successful }} refreshed · {{ grab.fresh }} fresh · {{ grab.failed }} failed</a>
+        </div>
+        }
         @if (jobStatus.daily) {
         <div class="stat-row">
             <span>Daily guide update</span>
@@ -149,7 +129,7 @@
         <!-- Collapsible Job Progress & Logs -->
         <div class="progress-collapsible">
             <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap;">
-                <button class="btn-collapse" (click)="toggleProgressCollapse()" style="margin-bottom: 0; flex: 1; min-width: 200px;">
+                <button class="btn-collapse" [attr.aria-expanded]="!progressCollapsed" aria-controls="sync-details" (click)="toggleProgressCollapse()" style="margin-bottom: 0; flex: 1; min-width: 200px;">
                     <lucide-icon [name]="progressCollapsed ? 'chevron-right' : 'chevron-down'" class="icon"></lucide-icon>
                     <span>{{ progressCollapsed ? 'Show sync progress and logs' : 'Hide sync progress and logs' }}</span>
                 </button>
@@ -160,7 +140,7 @@
                 }
             </div>
             
-            <div class="collapsible-content" [class.collapsed]="progressCollapsed">
+            <div class="collapsible-content" id="sync-details" [attr.inert]="progressCollapsed ? '' : null" [class.collapsed]="progressCollapsed">
                 @if (syncStarted) {
                 <div class="sync-summary">
                     <span>Running for <strong>{{ syncElapsed }}</strong></span>
@@ -230,6 +210,49 @@
         </div>
     </div>
     }
+
+    @if (hasChannels && dataState?.hasPrograms) {
+        <ng-container *ngTemplateOutlet="setup"></ng-container>
+    }
+    <footer class="maintenance">
+    <!-- Version & Update -->
+    <div class="version-row">
+        <div class="version-number">
+            <lucide-icon name="package" class="icon"></lucide-icon>
+            <span class="text-secondary" style="font-size:0.85em;">Version</span>
+            <strong>{{ versionInfo?.version || '...' }}</strong>
+            @if (versionInfo?.commit) {
+                <code style="font-size:0.75em;opacity:0.7;">{{ versionInfo?.commit | slice:0:7 }}</code>
+            }
+        </div>
+        @if (checkingUpdate) {
+            <span class="text-secondary" style="font-size:0.85em;">Checking for updates…</span>
+        } @else if (updateInfo?.updateAvailable) {
+            <span class="badge badge-warning">Update {{ updateInfo?.latest }} available</span>
+            <a [href]="updateInfo?.releaseUrl" target="_blank" class="btn btn-secondary small-btn">Release notes</a>
+            <button class="btn btn-secondary small-btn" (click)="copyPullCommand()">Copy pull</button>
+            @if (updateInfo?.inContainerUpgradeEnabled) {
+                <button class="btn btn-primary small-btn" (click)="applyUpdate()" [disabled]="applyingUpdate">{{ applyingUpdate ? 'Pulling…' : 'One-click pull' }}</button>
+            }
+        } @else if (updateInfo?.latest) {
+            <span class="badge badge-success">Up to date ({{ updateInfo?.latest }})</span>
+        }
+        <code class="image-name">ghcr.io/cjrutherford/epg-manager:{{ versionInfo?.version || 'pinned' }}</code>
+    </div>
+
+            <button type="button" class="action-card danger-card"
+                    [disabled]="jobRunning"
+                    [attr.aria-describedby]="jobRunning ? 'reset-unavailable' : null"
+                    (click)="openResetModal()">
+                <lucide-icon name="siren" class="icon action-icon" aria-hidden="true"></lucide-icon>
+                <div class="action-title text-danger">Reset data</div>
+                <div class="action-desc" id="reset-unavailable">
+                    @if (jobRunning) { Unavailable while a sync is running — cancel it first }
+                    @else { Choose which data to clear }
+                </div>
+            </button>
+
+    </footer>
 
     <!-- Reset scope picker -->
     @if (showResetModal) {

@@ -17,12 +17,18 @@ import { LucideAngularModule } from 'lucide-angular';
     imports: [RouterLink, LucideAngularModule, TranslatePipe],
     template: `
         @if (!hasWatched) {
+        @if (allDone) {
+        <section class="setup__ready">
+            <strong>{{ 'setup.readyTitle' | t }}</strong>
+            <a class="btn btn-secondary small-btn" routerLink="/watch">{{ 'setup.watchCta' | t }}</a>
+        </section>
+        } @else {
         <section class="setup glass-card" aria-labelledby="setup-title">
             <div class="setup__head">
                 <div>
                     <div class="setup__eyebrow">{{ 'setup.eyebrow' | t }}</div>
-                    <h2 id="setup-title">{{ (allDone ? 'setup.readyTitle' : 'setup.title') | t }}</h2>
-                    <p>{{ (allDone ? 'setup.readyIntro' : 'setup.intro') | t }}</p>
+                    <h2 id="setup-title">{{ 'setup.title' | t }}</h2>
+                    <p>{{ 'setup.intro' | t }}</p>
                 </div>
                 <span class="setup__count">{{ 'setup.doneCount' | t: { done: doneCount } }}</span>
             </div>
@@ -72,13 +78,8 @@ import { LucideAngularModule } from 'lucide-angular';
                 </li>
             </ol>
 
-            @if (allDone) {
-            <div class="setup__ready">
-                <a class="btn btn-primary" routerLink="/watch">{{ 'setup.watchCta' | t }}</a>
-                <span>{{ 'setup.watchHint' | t }}</span>
-            </div>
-            }
         </section>
+        }
         }
     `,
     styles: [`
@@ -187,13 +188,8 @@ import { LucideAngularModule } from 'lucide-angular';
             gap: var(--space-lg);
             flex-wrap: wrap;
             margin-top: var(--space-xl);
-            padding-top: var(--space-xl);
-            border-top: 1px solid var(--border-subtle);
-        }
-
-        .setup__ready span {
-            font-size: var(--font-sm);
-            color: var(--text-muted);
+            padding: var(--space-lg) 0;
+            justify-content: space-between;
         }
 
         @media (max-width: 640px) {

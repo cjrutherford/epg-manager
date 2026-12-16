@@ -1,3 +1,4 @@
+import { guideCoverage } from './services/guide-refresh';
 import './services/patch-axios';
 import express from 'express';
 import { initDb, db, DB_DIR, getSetting } from './db';
@@ -7,10 +8,10 @@ import { parse } from 'iptv-playlist-parser';
 // Playlist service removed
 import { getEpgFiles, processEpg, matchChannelsToIptvOrg, generatePlaylistAndEpg, cleanupEpgData, invalidateIptvOrgCache } from './services/epg';
 import { updateIptvOrgData } from './services/iptv-org';
-import { grabMissingChannels, getAutoDisabledChannels, reEnableChannels, cancelAllGrabProcesses } from './services/grabber';
+import { getAutoDisabledChannels, reEnableChannels, cancelAllGrabProcesses } from './services/grabber';
 import { updateIptvOrgPlaylists } from './services/iptv-org-playlists';
 import { enrichProgramsWithMetadata, getEnrichmentStats, clearMetadataCache, isEnrichmentEnabled, refreshImdbData, searchTVMaze, searchTVMazeShows, normalizeTitle } from './services/metadata';
-import { PipelineQueue } from './services/pipeline';
+import { PipelineQueue, grabMissingChannels } from './services/pipeline';
 import {
     getJobStatus, startJob, completeJob, requestJobCancel, loadLastJobStateOnBoot,
     registerJobRunner, requestJob, cancelQueuedJob, clearJobQueue
@@ -360,8 +361,9 @@ async function syncGuideSources(days: number): Promise<{ sources: number; progra
     let importedProgrammes = 0;
 
     for (const source of sources) {
+        if (getJobStatus().cancelRequested) break;
         const descriptor = await getSourceDescriptor(source.key);
-        if (!descriptor) continue;
+        if (!descriptor || descriptor.kind === 'scraper-repo') continue;
         const adapter = getAdapter(descriptor.kind);
         if (!adapter?.fetchGuide) {
             await recordSourceSync(source.key, {
@@ -428,7 +430,7 @@ export async function runFullSync() {
         // Refresh iptv-org playlists first to make sure any imported local iptv-org playlists have fresh URLs
         try {
             emitLog("Updating local iptv-org playlists...", "info");
-            await updateIptvOrgPlaylists();
+            if (process.env.SKIP_IPTV_ORG_UPDATE !== '1') await updateIptvOrgPlaylists();
         } catch (e: any) {
             emitLog(`Failed to update iptv-org playlists: ${e.message}`, "warning");
         }
@@ -474,7 +476,7 @@ export async function runFullSync() {
         //    for all 1,000+ channels to finish matching first.
         emitLog("Updating IPTV-ORG metadata and matching channels...", "info");
         emitProgress('Updating IPTV-ORG metadata...', 0, 1, 'metadata');
-        await updateIptvOrgData();
+        if (process.env.SKIP_IPTV_ORG_UPDATE !== '1') await updateIptvOrgData();
         invalidateIptvOrgCache(); // matching cache now stale — will reload on next matchChannelsToIptvOrg call
 
         if (getJobStatus().cancelRequested) throw new Error("Sync cancelled by user");
@@ -486,20 +488,24 @@ export async function runFullSync() {
         // first sync produces programmes as well as channels.
         emitLog('Importing configured guide sources...', 'info');
         await syncGuideSources(Number(epgDays) || 2);
+        if (getJobStatus().cancelRequested) throw new Error('Sync cancelled by user');
 
         // Initialize our streaming pipeline queue
         const pipeline = new PipelineQueue(epgDays);
         activePipeline = pipeline;
 
         // Run matching for channels; matched IDs stream into grabber as they match
-        const matchedCount = await matchChannelsToIptvOrg((newIds) => {
+        await matchChannelsToIptvOrg((newIds) => {
             if (newIds.length === 0) return;
             emitLog(`[Pipeline] Queuing batch of ${newIds.length} matched channels for EPG grab...`, "info");
-            pipeline.enqueueMatched(newIds);
-        });
+            return pipeline.enqueueMatched(newIds);
+        }, () => !!getJobStatus().cancelRequested);
         // Get total enabled channel count from channels table
-        const totalChannelsRes = await db.execute("SELECT COUNT(*) as c FROM channels WHERE enabled = 1");
-        const totalChannelsCount = Number(totalChannelsRes.rows[0]?.c || matchedCount);
+        const totalChannelsRes = await db.execute(`
+            SELECT COUNT(*) as c, COUNT(NULLIF(COALESCE(m.epg_id,c.matched_epg_id),'')) AS matched
+            FROM channels c LEFT JOIN manual_overrides m ON m.channel_id=c.id WHERE c.enabled=1`);
+        const matchedCount = Number(totalChannelsRes.rows[0].matched);
+        const totalChannelsCount = Number(totalChannelsRes.rows[0].c);
         const unmatchedCount = Math.max(0, totalChannelsCount - matchedCount);
 
         // Tell the pipeline no more matches are coming
@@ -535,7 +541,8 @@ export async function runFullSync() {
             channelsMatched: result.playlistCount,
             totalChannels: Number(totalChannels.rows[0].c),
             filesGenerated: ['playlist.m3u', 'epg.xml', 'epg.xml.gz'],
-            customGrabCount: matchedCount
+            grab: pipeline.getGrabStats(),
+            customGrabCount: pipeline.getGrabStats().completed
         };
         if (enrichmentStats) {
             stats.enrichment = enrichmentStats;
@@ -545,6 +552,12 @@ export async function runFullSync() {
         emitLog(`Automation cycle complete! ${result.playlistCount} channels matched and exported.`, "success");
 
     } catch (e: any) {
+        if (getJobStatus().cancelRequested) {
+            await completeJob(null);
+            eventBus.emit('report', { cancelled: true });
+            return;
+        }
+        activePipeline?.cancel();
         emitLog(`Automation failed: ${e.message} `, "error");
         console.error("Full sync error:", e);
         await completeJob(null, e.message);
@@ -849,7 +862,9 @@ async function runGrab(): Promise<void> {
         const daysResult = await db.execute("SELECT value FROM settings WHERE key = 'epg_days'");
         const epgDays = daysResult.rows.length > 0 ? String(daysResult.rows[0].value) : '2';
 
-        const pipeline = new PipelineQueue(epgDays);
+        const direct = await syncGuideSources(Number(epgDays) || 2);
+        if (getJobStatus().cancelRequested) throw new Error('Grab cancelled by user');
+        const pipeline = new PipelineQueue(epgDays, true, true);
         activePipeline = pipeline;
 
         emitProgressComplete('match', `Match stage skipped (using ${ids.length} existing channel matches)`, ids.length);
@@ -857,6 +872,9 @@ async function runGrab(): Promise<void> {
         await pipeline.setMatchingComplete(ids.length, ids.length, 0);
 
         await pipeline.waitForCompletion();
+        if (getJobStatus().cancelRequested) throw new Error('Grab cancelled by user');
+        const grab = pipeline.getGrabStats();
+        await generatePlaylistAndEpg();
 
         let enrichmentStats = null;
         if (await isEnrichmentEnabled()) {
@@ -864,12 +882,14 @@ async function runGrab(): Promise<void> {
         }
 
         const stats: any = {
-            channelsProcessed: 0,
-            programsProcessed: 0,
-            channelsMatched: 0,
-            totalChannels: 0,
-            filesGenerated: [],
-            customGrabCount: ids.length
+            grab,
+            direct,
+            channelsProcessed: ids.length,
+            programsProcessed: direct.programmes + grab.programs,
+            channelsMatched: ids.length,
+            totalChannels: ids.length,
+            filesGenerated: ['playlist.m3u', 'epg.xml', 'epg.xml.gz'],
+            customGrabCount: grab.completed
         };
         if (enrichmentStats) {
             stats.enrichment = enrichmentStats;
@@ -877,6 +897,12 @@ async function runGrab(): Promise<void> {
         await completeJob(stats);
         eventBus.emit('report', stats);
     } catch (err: any) {
+        if (getJobStatus().cancelRequested) {
+            await completeJob(null);
+            eventBus.emit('report', { cancelled: true });
+            return;
+        }
+        activePipeline?.cancel();
         console.error("Grab failed:", err);
         emitLog(`Grab failed: ${err.message}`, "error");
         await completeJob(null, err.message);
@@ -1025,10 +1051,37 @@ app.post('/api/epg-sources/sync', requireAuth, async (req: any, res: any) => {
     }
 });
 
+app.post('/api/grab/retry', requireAuth, async (req: any, res: any) => {
+    try {
+        if (getJobStatus().running) return res.status(409).json({ error: 'A sync is already running.' });
+        const channel = await db.execute({
+            sql: `SELECT COALESCE(m.epg_id,c.matched_epg_id) AS guide
+                  FROM channels c LEFT JOIN manual_overrides m ON m.channel_id=c.id WHERE c.id=?`,
+            args: [String(req.body.channel_id || '')]
+        });
+        const id = channel.rows[0]?.guide;
+        if (!id) return res.status(404).json({ error: 'No guide match for that channel.' });
+        res.json(await grabMissingChannels([String(id)], true));
+    } catch (e: any) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 app.get('/api/match/analysis', requireAuth, async (req: any, res: any) => {
     try {
-        const channelsRes = await db.execute("SELECT id, name, group_title, matched_epg_id, match_type, enabled FROM channels");
+        const channelsRes = await db.execute(`
+            SELECT c.id, c.name, c.group_title, c.enabled,
+                COALESCE(m.epg_id,c.matched_epg_id) AS matched_epg_id,
+                CASE WHEN m.epg_id IS NOT NULL THEN 'Manual Override' ELSE c.match_type END AS match_type,
+                st.last_success, st.last_failure, st.consecutive_failures,
+                EXISTS (SELECT 1 FROM epg_source_channels e JOIN sources s ON s.key=e.source_key
+                    WHERE e.xmltv_id=COALESCE(m.epg_id,c.matched_epg_id)
+                    AND s.enabled=1 AND s.grab_capable=1 AND e.site<>'' AND e.site_id<>'') AS can_grab
+            FROM channels c LEFT JOIN manual_overrides m ON m.channel_id=c.id
+            LEFT JOIN channel_grab_status st ON st.xmltv_id=COALESCE(m.epg_id,c.matched_epg_id)`);
         const channels = channelsRes.rows;
+        const ids = [...new Set(channels.map(ch => String(ch.matched_epg_id || '')).filter(Boolean))];
+        const coverage = await guideCoverage(db, ids, Number(await getSetting('epg_days')) || 2);
         
         const total = channels.length;
         let matchedCount = 0;
@@ -1040,7 +1093,6 @@ app.get('/api/match/analysis', requireAuth, async (req: any, res: any) => {
                 let type = 'Auto Matched';
                 const matchTypeStr = String(ch.match_type || '');
                 if (matchTypeStr.includes('Manual Override')) type = 'Manual Override';
-                else if (matchTypeStr.includes('Confirmed Match')) type = 'User Confirmed';
                 else if (matchTypeStr.includes('Exact ID')) type = 'Exact ID Match';
                 else if (matchTypeStr.includes('Normalized ID')) type = 'Normalized ID Match';
                 else if (matchTypeStr.includes('Exact Name')) type = 'Exact Name Match';
@@ -1067,6 +1119,10 @@ app.get('/api/match/analysis', requireAuth, async (req: any, res: any) => {
                 group: ch.group_title,
                 matched_epg_id: ch.matched_epg_id,
                 match_type: ch.match_type,
+                can_grab: !!ch.can_grab,
+                last_refresh: ch.last_success,
+                failed: Number(ch.consecutive_failures) > 0,
+                coverage: coverage.get(String(ch.matched_epg_id)) || null,
                 enabled: ch.enabled
             }))
         });
@@ -1627,11 +1683,10 @@ app.post('/api/override', requireAuth, async (req: any, res: any) => {
                 }
             })();
         } else {
-            // Clear override — reset to auto-matched (or unmatched)
-            await db.execute({
-                sql: "DELETE FROM manual_overrides WHERE channel_id = ?",
-                args: [channel_id]
-            });
+            await db.batch([
+                { sql: 'DELETE FROM manual_overrides WHERE channel_id = ?', args: [channel_id] },
+                { sql: 'UPDATE channels SET matched_epg_id=NULL, match_type=NULL WHERE id=?', args: [channel_id] }
+            ], 'write');
         }
         res.json({ success: true });
     } catch (e: any) {
@@ -2568,18 +2623,25 @@ app.get('/api/search-epg', requireAuth, async (req: any, res: any) => {
         const q = req.query.q as string;
         if (!q || q.length < 2) return res.json([]);
 
-        // Search enabled grab-capable EPG source channels.
+        // An override links a guide ID, so show the best provider once per ID.
+        const term = '%' + q.trim() + '%';
         const result = await db.execute({
-            sql: `SELECT esc.xmltv_id as id, esc.name as display_name, esc.site, esc.source_key
-                  FROM epg_source_channels esc
-                  JOIN sources es ON es.key = esc.source_key
-                  WHERE es.enabled = 1
-                  AND es.grab_capable = 1
-                  AND (esc.name LIKE ? OR esc.xmltv_id LIKE ?)
-                  GROUP BY esc.xmltv_id, esc.name, esc.site, esc.source_key
-                  ORDER BY es.priority DESC, COALESCE(es.channel_count_estimate, 0) DESC, esc.name
-                  LIMIT 50`,
-            args: [`%${q}%`, `%${q}%`]
+            sql: `WITH candidates AS (
+                    SELECT e.xmltv_id AS id, e.name AS display_name, e.site, e.source_key, s.priority
+                    FROM epg_source_channels e JOIN sources s ON s.key = e.source_key
+                    WHERE s.enabled = 1 AND s.grab_capable = 1 AND (e.name LIKE ? OR e.xmltv_id LIKE ?)
+                    UNION ALL
+                    SELECT e.id, e.display_name, s.label, e.source, s.priority
+                    FROM epg_channels e JOIN sources s ON s.key = e.source
+                    WHERE s.enabled = 1 AND (e.display_name LIKE ? OR e.id LIKE ?)
+                ), ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY priority DESC, site, display_name) AS rank
+                    FROM candidates
+                )
+                SELECT id, display_name, site, source_key FROM ranked WHERE rank = 1
+                ORDER BY (id = ? COLLATE NOCASE) DESC, (display_name = ? COLLATE NOCASE) DESC,
+                         priority DESC, display_name, id LIMIT 50`,
+            args: [term, term, term, term, q.trim(), q.trim()]
         });
 
         res.json(result.rows);
@@ -2773,6 +2835,7 @@ async function updatePlaylist(url: string) {
                 name: item.name,
                 url: item.url,
                 tvgId: item.tvgId,
+                tvgName: item.tvgName,
                 tvgLogo: item.tvgLogo,
                 groupTitle: item.groupTitle
             }, indexes, url, count + 1);
@@ -2972,7 +3035,8 @@ app.get('/api/stats', async (req, res) => {
         const stats = await Promise.all([
             db.execute("SELECT COUNT(*) as c FROM channels"),
             db.execute("SELECT COUNT(*) as c FROM channels WHERE enabled = 1"),
-            db.execute("SELECT COUNT(*) as c FROM channels WHERE matched_epg_id IS NOT NULL AND enabled = 1"),
+            db.execute(`SELECT COUNT(*) as c FROM channels c LEFT JOIN manual_overrides m ON m.channel_id=c.id
+                        WHERE COALESCE(m.epg_id,c.matched_epg_id,'') <> '' AND c.enabled = 1`),
             db.execute("SELECT COUNT(*) as c FROM epg_programs"),
             db.execute("SELECT COUNT(DISTINCT channel_id) as c FROM epg_programs"),
             db.execute("SELECT COUNT(*) as c FROM channel_grab_status WHERE auto_disabled = 1"),

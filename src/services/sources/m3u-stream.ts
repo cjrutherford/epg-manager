@@ -57,6 +57,7 @@ export function parseExtinfAttributes(attributes: string): Record<string, string
 interface PendingChannel {
     name: string;
     tvgId: string;
+    tvgName?: string;
     tvgLogo: string;
     groupTitle: string;
     lang?: string;
@@ -69,6 +70,7 @@ function pendingFromExtinf(line: string): PendingChannel {
     return {
         // tvg-name is a fallback for playlists that leave the display name empty
         name: name || attrs['tvg-name'] || 'Unknown Channel',
+        tvgName: attrs['tvg-name'] || undefined,
         tvgId: attrs['tvg-id'] || '',
         tvgLogo: attrs['tvg-logo'] || '',
         groupTitle: attrs['group-title'] || '',
@@ -110,6 +112,7 @@ export async function* parseM3ULines(lines: AsyncIterable<string>): AsyncIterabl
                 name: pending.name,
                 url: line,
                 tvgId: pending.tvgId,
+                tvgName: pending.tvgName,
                 tvgLogo: pending.tvgLogo,
                 groupTitle: pending.groupTitle,
                 lang: pending.lang
