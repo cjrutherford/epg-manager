@@ -15,7 +15,7 @@
 .enabled-filter, .page-controls, .source-link, .clear-match {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-sm);
     color: var(--text-secondary);
     font-size: var(--font-sm);
 }
@@ -24,22 +24,22 @@
 .page-controls { font-variant-numeric: tabular-nums; }
 .source-link { color: var(--color-primary); }
 .source-link:hover, .clear-match:hover { text-decoration: underline; }
-.clear-match { background: none; border: 0; padding: 8px; }
+.clear-match { background: none; border: 0; padding: var(--space-sm); }
 .clear-match:hover { color: var(--color-danger); }
-.coverage { margin-top: 5px; font-size: var(--font-xs); color: var(--text-secondary); }
+.coverage { margin-top: var(--space-xs); font-size: var(--font-xs); color: var(--text-secondary); }
 .coverage::before {
     content: ''; display: inline-block; width: 7px; height: 7px;
-    border-radius: 50%; margin-right: 6px; background: var(--color-warning);
+    border-radius: 50%; margin-right: var(--space-xs); background: var(--color-warning);
 }
 .coverage-good::before { background: var(--color-success); }
 .coverage-failed::before { background: var(--color-danger); }
-.coverage .channel-group { margin-top: 3px; }
-.epg-id-badge, .match-type-tag, .channel-group { overflow-wrap: anywhere; }
-.empty-table-row .btn { margin: 10px; }
+.coverage .channel-group { margin-top: var(--space-2xs); }
+.epg-id-badge, .match-type-tag { overflow-wrap: anywhere; }
+.empty-table-row .btn { margin: var(--space-md); }
 @media (max-width: 768px) {
     .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .tab-nav { gap: 4px; }
-    .tab-nav .tab-btn { flex: 1; padding: 10px 4px; font-size: var(--font-sm); }
+    .tab-nav { gap: var(--space-2xs); }
+    .tab-nav .tab-btn { flex: 1; padding: var(--space-md) var(--space-2xs); font-size: var(--font-sm); }
 }
 
 /* --- Tabs --- */
@@ -186,6 +186,7 @@
 }
 
 .channel-group {
+    overflow-wrap: anywhere;
     font-size: var(--font-xs);
     color: var(--text-secondary);
 }
@@ -314,7 +315,7 @@
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm);
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--space-md);
     transition: all 0.15s;
 }
 
@@ -367,7 +368,7 @@
     }
 
     .guide-detail { min-width: 0; text-align: right; }
-    .actions-cell { gap: 12px; }
+    .actions-cell { gap: var(--space-lg); }
     .page-controls { flex-wrap: wrap; }
     .search-box {
         flex: 1 0 100%;

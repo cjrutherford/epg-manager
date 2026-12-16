@@ -7,7 +7,7 @@
 }
 
 .signal-panel {
-    padding: clamp(20px, 3vw, 40px);
+    padding: clamp(var(--space-2xl), 3vw, var(--space-5xl));
     display: grid;
     gap: var(--space-lg);
     align-content: center;
@@ -43,10 +43,10 @@
     color: var(--color-primary);
     font-weight: 600;
 }
-.signal-footer a { display: inline-flex; align-items: center; gap: 4px; }
+.signal-footer a { display: inline-flex; align-items: center; gap: var(--space-2xs); }
 .action-grid {
     display: grid;
-    gap: 4px;
+    gap: var(--space-2xs);
     padding: var(--space-lg);
     border-left: 1px solid var(--border-medium);
 }
@@ -54,7 +54,7 @@ button.action-card {
     display: grid;
     grid-template-columns: auto 1fr;
     column-gap: var(--space-lg);
-    row-gap: 3px;
+    row-gap: var(--space-2xs);
     align-items: center;
     text-align: left;
     padding: var(--space-md) var(--space-lg);
@@ -79,14 +79,14 @@ button.action-card:disabled { cursor: not-allowed; opacity: .6; }
 .image-name { font-size: var(--font-xs); overflow-wrap: anywhere; }
 .schedule-heading { margin-bottom: var(--space-md); }
 .schedule-heading h3 { color: var(--text-primary); }
-.stat-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; padding-block: 6px; font-size: var(--font-md); }
+.stat-row { display: flex; gap: var(--space-sm); flex-wrap: wrap; justify-content: space-between; padding-block: 6px; font-size: var(--font-md); }
 @media (max-width: 900px) {
     .guide-console { grid-template-columns: minmax(0, 1fr); }
-    .action-grid { border: 0; border-top: 1px solid var(--border-medium); padding: 10px; }
-    .signal-panel { gap: 12px; }
-    .signal-label { gap: 6px; }
+    .action-grid { border: 0; border-top: 1px solid var(--border-medium); padding: var(--space-md); }
+    .signal-panel { gap: var(--space-lg); }
+    .signal-label { gap: var(--space-xs); }
     .signal-track { height: 18px; }
-    .stat-row { flex-direction: column; gap: 2px; }
+    .stat-row { flex-direction: column; gap: var(--space-3xs); }
 }
 
 /* ── Empty-state banner ────────────────────────────────── */
