@@ -1,11 +1,11 @@
 {
-  "updated": "2026-11-05",
-  "release": "0.6.1",
+  "updated": "2026-12-16",
+  "release": "0.7.0",
   "metrics": {
-    "initialCssReduction": 0.204,
+    "initialCssReduction": 0.203,
     "duplicateCssRules": 0,
-    "unitTests": 598,
-    "e2ePassed": 79,
+    "unitTests": 628,
+    "e2ePassed": 98,
     "e2eSkipped": 1,
     "axeSeriousCritical": 0,
     "lighthouseAccessibility": 100,
@@ -19,7 +19,7 @@
     {
       "name": "Gate 1",
       "status": "pass",
-      "detail": "Initial CSS 20.4% down; axe 0; Lighthouse 100; overflow and themes pass."
+      "detail": "Initial CSS 20.3% down; axe 0; Lighthouse 100; overflow and themes pass."
     },
     {
       "name": "Gate 2",
