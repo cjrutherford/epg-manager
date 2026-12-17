@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.0
+
+### Added
+
+- In Watch and the DVR scheduler, select a guide listing and choose **Record entire series**. Record on this channel only or across all enabled channels. The server books future airings with the same title, including reruns, as listings arrive.
+- Series rules show their channel scope and scheduled count. Stopping a rule preserves separate bookings and airings covered by another rule.
+
+### Fixed
+
+- Live playback on the web, Android mobile and Android TV retries interrupted streams with increasing delays. Players allow more time for buffering and a cold channel start.
+- The server can restart a frozen or stopped encoder when a player refreshes the playlist. Direct MPEG-TS feeds no longer receive an incompatible HLS option.
+
 ## 0.8.0
 
 ### Added

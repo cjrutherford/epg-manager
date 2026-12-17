@@ -101,7 +101,7 @@ app.use(express.json());
 // Backend runs purely as an API server
 
 // Players refresh the redirect target directly. Restart a lost encoder here too.
-app.get(['/api/channel/:id/stream', '/files/streams/:id/index.m3u8'], async (req, res, next) => {
+const serveLiveStream = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     res.set('Cache-Control', 'no-store');
     try {
         const channelId = req.params.id;
@@ -124,7 +124,11 @@ app.get(['/api/channel/:id/stream', '/files/streams/:id/index.m3u8'], async (req
         }
         res.status(503).json({ error: 'Stream temporarily unavailable' });
     }
-});
+};
+
+// GET /api/channel/:id/stream - Redirect to the channel's stream URL
+app.get('/api/channel/:id/stream', serveLiveStream);
+app.get('/files/streams/:id/index.m3u8', serveLiveStream);
 
 app.use('/files/streams/:id', (req, res, next) => {
     StreamManager.keepAlive(req.params.id);
