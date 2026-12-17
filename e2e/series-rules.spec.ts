@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { FIXTURE } from './fixture/seed';
-import { goToSection, signIn } from './fixture/helpers';
+import { apiToken, authHeaders, goToSection, signIn } from './fixture/helpers';
 
 /**
  * Covers S8: the series pass that had no caller.
@@ -31,7 +31,8 @@ test.describe('Series rules', () => {
         await expect(programme).toBeVisible();
         await programme.click();
 
-        await modal.getByRole('checkbox').first().check();
+        await modal.getByRole('checkbox', { name: 'Record entire series' }).check();
+        await expect(modal.getByLabel('Series channels')).toHaveValue('channel');
         await modal.getByRole('button', { name: 'Schedule' }).click();
 
         // The toast names how many further episodes were found — the whole
@@ -42,7 +43,7 @@ test.describe('Series rules', () => {
         // And the rule is listed with what it has booked.
         await page.getByRole('button', { name: /Series recordings/ }).click();
         const rule = page.locator('.series-rule').filter({ hasText: FIXTURE.seriesTitle });
-        await expect(rule).toBeVisible();
+        await expect(rule).toContainText(FIXTURE.firstChannelName);
         await expect(rule).toContainText(/episode\(s\) scheduled|waiting for guide data/);
     });
 
@@ -50,7 +51,7 @@ test.describe('Series rules', () => {
         await page.getByRole('button', { name: /Series recordings/ }).click();
 
         const rule = page.locator('.series-rule').filter({ hasText: FIXTURE.seriesTitle });
-        await expect(rule).toBeVisible();
+        await expect(rule).toContainText(FIXTURE.firstChannelName);
         await rule.getByRole('button', { name: 'Stop' }).click();
 
         // First question: stop adding future episodes.
@@ -67,5 +68,40 @@ test.describe('Series rules', () => {
         await expect(page.locator('.toast')).toContainText('Series stopped');
         await expect(page.locator('.series-rule').filter({ hasText: FIXTURE.seriesTitle }))
             .toHaveCount(0);
+    });
+
+    test('guide-wide rules book each channel once and preserve earlier bookings on cancellation', async ({ page, request }) => {
+        const headers = authHeaders(await apiToken(request));
+        const recordings = async () => (await (await request.get('/api/dvr', { headers })).json())
+            .filter((row: any) => row.program_title === FIXTURE.seriesTitle);
+        const before = await recordings();
+        expect(before.length).toBeGreaterThan(0);
+        expect(before.every((row: any) => row.channel_id === 'aaa.test')).toBe(true);
+
+        await page.getByRole('button', { name: '+ Schedule recording' }).click();
+        const modal = page.locator('.modal-content').filter({ hasText: 'Schedule a recording' });
+        await modal.locator('select').first().selectOption('aaa.test');
+        await modal.getByRole('button').filter({ hasText: FIXTURE.seriesTitle }).last().click();
+        await modal.getByRole('checkbox', { name: 'Record entire series' }).check();
+        await modal.getByLabel('Series channels').selectOption('guide');
+        await modal.getByRole('button', { name: 'Schedule', exact: true }).click();
+        await expect(modal).toBeHidden();
+        await page.getByRole('button', { name: /Series recordings/ }).click();
+        await expect(page.locator('.series-rule').filter({ hasText: FIXTURE.seriesTitle })).toContainText('All enabled channels');
+
+        const rows = await recordings();
+        expect(new Set(rows.map((r: any) => r.channel_id)).size).toBe(8);
+        expect(new Set(rows.map((r: any) => r.channel_id + r.start_time)).size).toBe(rows.length);
+        for (const row of rows.filter((r: any) => r.channel_id !== 'aaa.test')) {
+            expect(row.stream_url).toBe('http://fixture.invalid/' + row.channel_id + '.m3u8');
+        }
+        const pass = await request.post('/api/dvr/series-rules/run', { headers });
+        expect(await pass.json()).toMatchObject({ scheduled: 0 });
+        const rules = await (await request.get('/api/dvr/series-rules', { headers })).json();
+        const rule = rules.find((r: any) => r.scope === 'guide' && r.series_title === FIXTURE.seriesTitle);
+        expect(rule.upcoming_count).toBe(rows.length - before.length);
+        const stopped = await request.delete('/api/dvr/series-rules/' + rule.id + '?cancelUpcoming=1', { headers });
+        expect(await stopped.json()).toMatchObject({ cancelled: rule.upcoming_count });
+        expect((await recordings()).map((r: any) => r.id)).toEqual(before.map((r: any) => r.id));
     });
 });

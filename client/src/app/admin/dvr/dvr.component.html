@@ -154,7 +154,7 @@
                         <div class="series-rule-main">
                             <span class="series-rule-title">{{ rule.series_title }}</span>
                             <span class="series-rule-meta">
-                                {{ rule.channel_name || rule.channel_id }} ·
+                                {{ rule.scope === 'guide' ? 'All enabled channels' : rule.channel_name || rule.channel_id }} ·
                                 @if (rule.upcoming_count) {
                                     {{ rule.upcoming_count }} episode(s) scheduled
                                 } @else {
@@ -330,26 +330,36 @@
                         </div>
                     </div>
                 </div>
-                @if (isSeriesCandidate(selectedProgram, selectedChannelPrograms)) {
+                @if (selectedProgram?.title) {
                 <div class="form-group" style="grid-column: 1 / -1; display: flex; align-items: center; gap: 8px;">
                     <input type="checkbox" id="recordSeries" [(ngModel)]="recordSeries" style="width: 16px; height: 16px; accent-color: var(--color-primary); cursor: pointer;">
-                    <label for="recordSeries" style="margin: 0; cursor: pointer; user-select: none; text-transform: none; letter-spacing: normal; font-size: 0.9rem; color: var(--text-primary);">Record Series (Record all upcoming episodes of this series)</label>
+                    <label for="recordSeries" style="margin: 0; cursor: pointer; user-select: none; text-transform: none; letter-spacing: normal; font-size: 0.9rem; color: var(--text-primary);">Record entire series</label>
                 </div>
+                @if (recordSeries) {
+                <div class="form-group" style="grid-column: 1 / -1">
+                    <label for="rec-scope">Series channels</label>
+                    <select id="rec-scope" class="themed-select w-full" [(ngModel)]="seriesScope">
+                        <option value="channel">This channel only</option>
+                        <option value="guide">All enabled channels</option>
+                    </select>
+                    <small>Records every airing of “{{ selectedProgram.title }}” as the guide updates, including reruns.</small>
+                </div>
+                }
                 }
                 }
 
                 <div class="form-group">
                     <label for="rec-title">Program Title</label>
-                    <input id="rec-title" type="text" class="themed-input w-full" [(ngModel)]="newRec.title"
+                    <input id="rec-title" [disabled]="recordSeries" type="text" class="themed-input w-full" [(ngModel)]="newRec.title"
                         placeholder="Recording name...">
                 </div>
                 <div class="form-group">
                     <label for="rec-start">Start Time</label>
-                    <input id="rec-start" type="datetime-local" class="themed-input w-full" [(ngModel)]="newRec.startTime">
+                    <input id="rec-start" [disabled]="recordSeries" type="datetime-local" class="themed-input w-full" [(ngModel)]="newRec.startTime">
                 </div>
                 <div class="form-group">
                     <label for="rec-end">End Time</label>
-                    <input id="rec-end" type="datetime-local" class="themed-input w-full" [(ngModel)]="newRec.endTime">
+                    <input id="rec-end" [disabled]="recordSeries" type="datetime-local" class="themed-input w-full" [(ngModel)]="newRec.endTime">
                 </div>
             </div>
             <div class="modal-actions">

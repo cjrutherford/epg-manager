@@ -7,6 +7,9 @@
  */
 
 export interface EpisodeCandidate {
+    channelId?: string;
+    channelName?: string;
+    streamUrl?: string;
     title: string;
     /** XMLTV (`20260814120000 +0000`) or ISO. */
     start: string;
@@ -25,6 +28,7 @@ export interface ScheduledEpisode extends EpisodeCandidate {
 }
 
 export interface ExistingBooking {
+    channelId?: string;
     programTitle: string;
     startTimeIso: string;
 }
@@ -70,14 +74,15 @@ export function titlesMatch(left: string, right: string): boolean {
 export const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
 
 interface Booked {
+    channelId?: string;
     title: string;
     startMs: number;
 }
 
-function isAlreadyBooked(booked: Booked[], title: string, startMs: number): boolean {
+function isAlreadyBooked(booked: Booked[], title: string, startMs: number, channelId?: string): boolean {
     const normalized = title.trim().toLowerCase();
     return booked.some(entry =>
-        entry.title === normalized && Math.abs(entry.startMs - startMs) <= DUPLICATE_WINDOW_MS
+        entry.channelId === channelId && entry.title === normalized && Math.abs(entry.startMs - startMs) <= DUPLICATE_WINDOW_MS
     );
 }
 
@@ -100,7 +105,7 @@ export function selectSchedulableEpisodes(
     for (const booking of existing) {
         const iso = toIsoTime(booking.startTimeIso);
         if (!iso) continue;
-        booked.push({ title: booking.programTitle.trim().toLowerCase(), startMs: Date.parse(iso) });
+        booked.push({ channelId: booking.channelId, title: booking.programTitle.trim().toLowerCase(), startMs: Date.parse(iso) });
     }
 
     const chosen: ScheduledEpisode[] = [];
@@ -114,8 +119,8 @@ export function selectSchedulableEpisodes(
         const startMs = Date.parse(startTimeIso);
         if (startMs <= now) continue;
 
-        if (isAlreadyBooked(booked, candidate.title, startMs)) continue;
-        booked.push({ title: candidate.title.trim().toLowerCase(), startMs });
+        if (isAlreadyBooked(booked, candidate.title, startMs, candidate.channelId)) continue;
+        booked.push({ channelId: candidate.channelId, title: candidate.title.trim().toLowerCase(), startMs });
 
         chosen.push({ ...candidate, startTimeIso, endTimeIso });
     }

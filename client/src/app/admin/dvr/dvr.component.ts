@@ -48,6 +48,7 @@ export class DvrComponent implements OnInit, OnDestroy {
     channelSearchQuery = '';
     playingServerRec: any = null;
     recordSeries = false;
+    seriesScope: 'channel' | 'guide' = 'channel';
     newRec = { channelId: '', title: '', startTime: '', endTime: '' };
 
     seriesRules: SeriesRule[] = [];
@@ -155,6 +156,7 @@ export class DvrComponent implements OnInit, OnDestroy {
         this.selectedProgram = null;
         this.programSearchQuery = '';
         this.recordSeries = false;
+        this.seriesScope = 'channel';
         this.showScheduleModal = true;
         this.cdr.detectChanges();
 
@@ -189,6 +191,7 @@ export class DvrComponent implements OnInit, OnDestroy {
         this.selectedProgram = null;
         this.programSearchQuery = '';
         this.recordSeries = false;
+        this.seriesScope = 'channel';
         if (!this.newRec.channelId) {
             this.cdr.detectChanges();
             return;
@@ -218,7 +221,8 @@ export class DvrComponent implements OnInit, OnDestroy {
 
     selectProgramFromGuide(prog: any): void {
         this.selectedProgram = prog;
-        this.recordSeries = this.recordSeries && this.isSeriesCandidate(prog, this.selectedChannelPrograms);
+        this.recordSeries = false;
+        this.seriesScope = 'channel';
         this.onProgramSelect();
         this.cdr.detectChanges();
     }
@@ -262,8 +266,7 @@ export class DvrComponent implements OnInit, OnDestroy {
         const channel = this.channels.find(c => c.id === this.newRec.channelId);
         if (!channel) { this.toast.show('Invalid channel', 'error'); return; }
 
-        const canRecordSeries = this.isSeriesCandidate(this.selectedProgram, this.selectedChannelPrograms);
-        if (this.recordSeries && (!this.selectedProgram || !canRecordSeries)) {
+        if (this.recordSeries && !this.selectedProgram?.title) {
             this.toast.show('Please select a program from the guide search to record as a series', 'warning');
             return;
         }
@@ -300,6 +303,7 @@ export class DvrComponent implements OnInit, OnDestroy {
                 channel,
                 programme,
                 series: this.recordSeries,
+                seriesScope: this.seriesScope,
                 // The admin screen is always the server recorder — that is what
                 // this screen manages.
                 destination: 'server'

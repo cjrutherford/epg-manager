@@ -43,6 +43,7 @@ export interface ScheduleRequest {
     programme: ProgrammeLike;
     /** Record every future showing, not just this one. */
     series?: boolean;
+    seriesScope?: 'channel' | 'guide';
     /** Override the automatic choice of recorder. */
     destination?: RecordingDestination;
 }
@@ -189,7 +190,8 @@ export class DvrService {
             description,
             rating: programme.rating ?? null,
             category: programme.category ?? null,
-            record_series: !!request.series
+            record_series: !!request.series,
+            series_scope: request.seriesScope || 'channel'
         }));
 
         const extra = Number(result?.seriesEpisodesScheduled) || 0;

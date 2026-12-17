@@ -470,6 +470,23 @@ export async function initDb() {
   `);
   await db.execute("CREATE INDEX IF NOT EXISTS idx_dvr_series_rules_channel ON dvr_series_rules(channel_id)");
 
+  const ruleColumns = await db.execute('PRAGMA table_info(dvr_series_rules)');
+  if (!ruleColumns.rows.some(row => row.name === 'scope')) {
+    await db.execute("ALTER TABLE dvr_series_rules ADD COLUMN scope TEXT NOT NULL DEFAULT 'channel' CHECK(scope IN ('channel','guide'))");
+  }
+  const recordingColumns = await db.execute('PRAGMA table_info(scheduled_recordings)');
+  if (!recordingColumns.rows.some(row => row.name === 'series_rule_id')) {
+    // Older channel rules considered all same-title bookings on that channel theirs.
+    await db.batch([
+      'ALTER TABLE scheduled_recordings ADD COLUMN series_rule_id INTEGER',
+      `UPDATE scheduled_recordings AS sr SET series_rule_id = (
+        SELECT MIN(id) FROM dvr_series_rules r WHERE r.channel_id = sr.channel_id
+        AND LOWER(TRIM(r.series_title)) = LOWER(TRIM(sr.program_title))
+      ) WHERE status = 'scheduled'`
+    ], 'write');
+  }
+  await db.execute("CREATE INDEX IF NOT EXISTS idx_recording_rule ON scheduled_recordings(series_rule_id, status)");
+
   // Manual metadata overrides – user-corrected TVMaze matches
   await db.execute(`
     CREATE TABLE IF NOT EXISTS metadata_overrides (

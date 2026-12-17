@@ -100,6 +100,32 @@ app.use(express.json());
 
 // Backend runs purely as an API server
 
+// Players refresh the redirect target directly. Restart a lost encoder here too.
+app.get(['/api/channel/:id/stream', '/files/streams/:id/index.m3u8'], async (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const channelId = req.params.id;
+        const chRes = await db.execute({
+            sql: `SELECT url FROM channels WHERE id = ? AND enabled = 1`,
+            args: [channelId]
+        });
+
+        if (chRes.rows.length === 0 || !chRes.rows[0].url) {
+            return res.status(404).json({ error: 'Channel not found or disabled' });
+        }
+
+        const hlsUrl = await StreamManager.startStream(channelId, String(chRes.rows[0].url));
+        if (req.path.startsWith('/files/')) return next();
+        res.redirect(302, hlsUrl);
+    } catch (e: any) {
+        res.set('Retry-After', '3');
+        if (e?.code === 'STREAM_LIMIT') {
+            return res.status(503).json({ error: e.message, code: e.code });
+        }
+        res.status(503).json({ error: 'Stream temporarily unavailable' });
+    }
+});
+
 app.use('/files/streams/:id', (req, res, next) => {
     StreamManager.keepAlive(req.params.id);
     next();
@@ -133,7 +159,7 @@ app.get('/files/recordings/:filename', (req: any, res: any) => {
 
 // Viewer scope: HLS segments the player fetches directly.
 app.use('/files/streams', express.static(path.join(DB_DIR, 'streams'), {
-    setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache')
+    setHeaders: (res, file) => res.setHeader('Cache-Control', file.endsWith('.m3u8') ? 'no-store' : 'no-cache')
 }));
 
 // Admin scope: the iptv-org playlist catalogue browsed from Settings.
@@ -2300,11 +2326,17 @@ app.post('/api/dvr', requireAuth, async (req: any, res: any) => {
             description,
             rating,
             category,
-            record_series
+            record_series,
+            series_scope = 'channel'
         } = req.body;
 
         if (!channel_id) {
             return res.status(400).json({ error: 'Channel ID is required' });
+        }
+
+        if (record_series && (!['channel', 'guide'].includes(series_scope) ||
+            typeof program_title !== 'string' || !program_title.trim())) {
+            return res.status(400).json({ error: 'A series needs a guide title and a valid channel scope' });
         }
 
         // Validate channel exists and is enabled
@@ -2332,49 +2364,39 @@ app.post('/api/dvr', requireAuth, async (req: any, res: any) => {
         const resolvedChannelName = channel_name || (chanCheck.rows[0].name as string);
         const resolvedStreamUrl = stream_url || (chanCheck.rows[0].url as string);
 
-        // Check for existing duplicate schedule on same channel and overlapping start time
-        const existing = await db.execute({
-            sql: `SELECT id FROM scheduled_recordings
-                  WHERE channel_id = ? AND program_title = ? AND start_time = ? AND status != 'failed'`,
-            args: [channel_id, program_title, start_time],
-        });
-        if (existing.rows.length > 0) {
+        // One transaction keeps the selected airing and its rule together. Reusing
+        // an already booked airing must still allow adding a broader series rule.
+        const ruleArgs = [series_scope, channel_id, program_title];
+        const ruleQuery = `SELECT id FROM dvr_series_rules WHERE scope = ?
+            AND (scope = 'guide' OR channel_id = ?) AND LOWER(TRIM(series_title)) = LOWER(TRIM(?))
+            ORDER BY id LIMIT 1`;
+        const results = await db.batch([
+            ...(record_series ? [{
+                sql: `INSERT INTO dvr_series_rules (channel_id, series_title, scope)
+                      SELECT ?, TRIM(?), ? WHERE NOT EXISTS (${ruleQuery})`,
+                args: [channel_id, program_title, series_scope, ...ruleArgs]
+            }, { sql: ruleQuery, args: ruleArgs }] : []),
+            {
+                sql: `INSERT INTO scheduled_recordings (
+                    channel_id, channel_name, program_title, start_time, end_time, stream_url,
+                    thumbnail, sub_title, episode_num, description, rating, category, status, series_rule_id
+                ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ${record_series ? '(' + ruleQuery + ')' : 'NULL'}
+                  WHERE NOT EXISTS (SELECT 1 FROM scheduled_recordings
+                    WHERE channel_id = ? AND LOWER(TRIM(program_title)) = LOWER(TRIM(?))
+                    AND start_time = ? AND status != 'failed')`,
+                args: [
+                    channel_id, resolvedChannelName, program_title, start_time, end_time, resolvedStreamUrl,
+                    thumbnail || null, sub_title || null, episode_num || null, description || null,
+                    rating || null, category || null, ...(record_series ? ruleArgs : []),
+                    channel_id, program_title, start_time
+                ]
+            }
+        ], 'write');
+        if (!record_series && !results[0].rowsAffected) {
             return res.status(409).json({ error: 'A recording for this program is already scheduled' });
         }
-
-        await db.execute({
-            sql: `INSERT INTO scheduled_recordings (
-                    channel_id, channel_name, program_title, start_time, end_time, stream_url,
-                    thumbnail, sub_title, episode_num, description, rating, category, status
-                  )
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
-            args: [
-                channel_id,
-                resolvedChannelName,
-                program_title,
-                start_time,
-                end_time,
-                resolvedStreamUrl,
-                thumbnail || null,
-                sub_title || null,
-                episode_num || null,
-                description || null,
-                rating || null,
-                category || null
-            ]
-        });
-
-        // Save series rule if requested, and act on it now rather than waiting
-        // for the hourly pass — the user expects the rest of the series to
-        // appear on the schedule immediately.
-        let seriesEpisodesScheduled = 0;
-        if (record_series && program_title) {
-            await db.execute({
-                sql: `INSERT OR IGNORE INTO dvr_series_rules (channel_id, series_title) VALUES (?, ?)`,
-                args: [channel_id, program_title],
-            });
-            seriesEpisodesScheduled = await autoScheduleSeriesRules();
-        }
+        const seriesEpisodesScheduled = record_series
+            ? await autoScheduleSeriesRules(Number(results[1].rows[0].id)) : 0;
 
         // Check if we need to start it immediately (scheduler checks every 30s)
         checkScheduledRecordings();
@@ -2433,8 +2455,7 @@ app.get('/api/dvr/series-rules', requireAuth, async (req: any, res: any) => {
         const result = await db.execute(`
             SELECT r.*, c.name as channel_name,
                    (SELECT COUNT(*) FROM scheduled_recordings sr
-                     WHERE sr.channel_id = r.channel_id
-                       AND LOWER(TRIM(sr.program_title)) = LOWER(TRIM(r.series_title))
+                     WHERE sr.series_rule_id = r.id
                        AND sr.status = 'scheduled') AS upcoming_count
             FROM dvr_series_rules r
             LEFT JOIN channels c ON c.id = r.channel_id
@@ -2449,35 +2470,23 @@ app.get('/api/dvr/series-rules', requireAuth, async (req: any, res: any) => {
 app.delete('/api/dvr/series-rules/:id', requireAuth, async (req: any, res: any) => {
     try {
         const id = parseInt(req.params.id);
-        const ruleRes = await db.execute({
-            sql: 'SELECT channel_id, series_title FROM dvr_series_rules WHERE id = ?',
-            args: [id],
-        });
-        if (ruleRes.rows.length === 0) {
-            return res.status(404).json({ error: 'No such series rule' });
-        }
-        const rule = ruleRes.rows[0];
-
-        await db.execute({
-            sql: 'DELETE FROM dvr_series_rules WHERE id = ?',
-            args: [id],
-        });
-
-        // Episodes already booked stay booked unless the caller says otherwise;
-        // deleting someone's schedule as a side effect of removing a rule is
-        // not a decision this endpoint should make on its own.
-        let cancelled = 0;
-        if (req.query.cancelUpcoming === '1' || req.query.cancelUpcoming === 'true') {
-            const cancelRes = await db.execute({
-                sql: `DELETE FROM scheduled_recordings
-                       WHERE channel_id = ?
-                         AND LOWER(TRIM(program_title)) = LOWER(TRIM(?))
-                         AND status = 'scheduled'`,
-                args: [rule.channel_id, rule.series_title],
-            });
-            cancelled = cancelRes.rowsAffected || 0;
-        }
-
+        const cancel = req.query.cancelUpcoming === '1' || req.query.cancelUpcoming === 'true';
+        // Preserve manual bookings. If another rule covers this showing, hand
+        // ownership to it instead of cancelling and rebooking on the next pass.
+        const [removed, , deleted] = await db.batch([
+            { sql: 'DELETE FROM dvr_series_rules WHERE id = ?', args: [id] },
+            {
+                sql: `UPDATE scheduled_recordings AS sr SET series_rule_id = COALESCE((
+                    SELECT MIN(r.id) FROM dvr_series_rules r
+                    WHERE (r.scope = 'guide' OR r.channel_id = sr.channel_id)
+                      AND LOWER(TRIM(r.series_title)) = LOWER(TRIM(sr.program_title))
+                ), ?) WHERE sr.series_rule_id = ? AND sr.status = 'scheduled'`,
+                args: [cancel ? id : null, id]
+            },
+            { sql: "DELETE FROM scheduled_recordings WHERE series_rule_id = ? AND status = 'scheduled'", args: [id] }
+        ], 'write');
+        if (!removed.rowsAffected) return res.status(404).json({ error: 'No such series rule' });
+        const cancelled = deleted.rowsAffected;
         res.json({ success: true, cancelled });
     } catch (e: any) {
         res.status(500).json({ error: e.message });
@@ -3424,30 +3433,6 @@ app.get('/api/channel/:id/programs', async (req, res) => {
             }))
         });
     } catch (e: any) {
-        res.status(500).json({ error: e.message });
-    }
-});
-
-// GET /api/channel/:id/stream - Redirect to the channel's stream URL
-app.get('/api/channel/:id/stream', async (req, res) => {
-    try {
-        const channelId = req.params.id;
-        const chRes = await db.execute({
-            sql: `SELECT url FROM channels WHERE id = ? AND enabled = 1`,
-            args: [channelId]
-        });
-
-        if (chRes.rows.length === 0 || !chRes.rows[0].url) {
-            return res.status(404).json({ error: 'Channel not found or disabled' });
-        }
-
-        const hlsUrl = await StreamManager.startStream(channelId, String(chRes.rows[0].url));
-        res.redirect(302, hlsUrl);
-    } catch (e: any) {
-        // Capacity is a temporary condition the client can retry, not a server fault
-        if (e?.code === 'STREAM_LIMIT') {
-            return res.status(503).json({ error: e.message, code: e.code });
-        }
         res.status(500).json({ error: e.message });
     }
 });

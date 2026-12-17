@@ -157,3 +157,12 @@ describe('selectSchedulableEpisodes', () => {
     expect(second).toEqual([]);
   });
 });
+
+it('keeps simultaneous airings on other channels while deduplicating each channel', () => {
+  const a = episode({ channelId: 'a' });
+  const b = episode({ channelId: 'b' });
+  const result = selectSchedulableEpisodes([a, b, b], [
+    { channelId: 'a', programTitle: a.title, startTimeIso: a.start }
+  ], NOW);
+  expect(result.map(row => row.channelId)).toEqual(['b']);
+});

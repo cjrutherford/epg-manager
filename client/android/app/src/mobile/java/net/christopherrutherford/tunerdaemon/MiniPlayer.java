@@ -25,6 +25,7 @@ public class MiniPlayer extends Plugin {
     private ExoPlayer player;
     private MediaSession session;
     private boolean pinned, full, hidden, stopped, paused, live;
+    private boolean retryPending;
     private int attempts;
     private final Runnable stable = () -> attempts = 0;
 
@@ -48,7 +49,7 @@ public class MiniPlayer extends Plugin {
         video.setOnClickListener(v -> expand(!full));
         FrameLayout root = screen().findViewById(android.R.id.content);
         root.addView(video, new FrameLayout.LayoutParams(1, 1));
-        player = new ExoPlayer.Builder(screen()).build();
+        player = LivePlayback.create(screen());
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.setHandleAudioBecomingNoisy(true);
         video.setPlayer(player);
@@ -64,9 +65,10 @@ public class MiniPlayer extends Plugin {
                 updateSession();
                 main.removeCallbacks(stable);
                 if (playing) {
+                    retryPending = false;
                     main.removeCallbacks(retry);
                     // Replaying the same short frozen manifest must not reset the retry budget.
-                    main.postDelayed(stable, 45000);
+                    main.postDelayed(stable, LivePlayback.STABLE_MS);
                     event("ready");
                 }
             }
@@ -78,7 +80,7 @@ public class MiniPlayer extends Plugin {
                 main.removeCallbacks(stall);
                 if (state == Player.STATE_BUFFERING && !paused) {
                     event("buffering");
-                    main.postDelayed(stall, 24000);
+                    main.postDelayed(stall, LivePlayback.STALL_MS);
                 } else if (state == Player.STATE_ENDED) {
                     if (live) recover();
                     else event("ended");
@@ -92,6 +94,7 @@ public class MiniPlayer extends Plugin {
 
     private final Runnable stall = this::recover;
     private final Runnable retry = () -> {
+        retryPending = false;
         if (player == null || paused || stopped) return;
         if (live) {
             MediaItem item = player.getCurrentMediaItem();
@@ -100,26 +103,30 @@ public class MiniPlayer extends Plugin {
         }
         player.prepare();
         player.play();
+        main.removeCallbacks(stall);
+        if (player.getPlaybackState() == Player.STATE_BUFFERING)
+            main.postDelayed(stall, LivePlayback.STALL_MS);
     };
 
     private void recover() {
         main.removeCallbacks(stall);
-        main.removeCallbacks(retry);
-        if (player == null || stopped || paused) return;
-        if (++attempts > 3) {
+        if (player == null || stopped || paused || retryPending) return;
+        if (++attempts > (live ? LivePlayback.MAX_RETRIES : 3)) {
             player.stop();
             if (full) expand(false);
             event("failed");
             return;
         }
         event("reconnecting");
-        main.postDelayed(retry, 1000L << (attempts - 1));
+        retryPending = true;
+        main.postDelayed(retry, LivePlayback.delay(attempts));
     }
 
     private void pause(boolean value) {
         if (player == null) return;
         paused = value;
         if (paused) {
+            retryPending = false;
             main.removeCallbacksAndMessages(null);
             player.pause();
         } else if (!stopped) {
@@ -209,6 +216,7 @@ public class MiniPlayer extends Plugin {
             return;
         }
         screen().runOnUiThread(() -> {
+            retryPending = false;
             main.removeCallbacksAndMessages(null);
             // A new channel can have a different decoder output size. Keep the
             // surface for window changes, but never reuse the old channel's buffers.
@@ -218,7 +226,7 @@ public class MiniPlayer extends Plugin {
             paused = false;
             attempts = 0;
             MediaItem.Builder item = new MediaItem.Builder().setUri(uri);
-            if (live) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+            if (live) LivePlayback.configure(item);
             player.setVolume(call.getBoolean("muted", false) ? 0f : 1f);
             player.setMediaItem(item.build());
             player.prepare();
@@ -258,14 +266,16 @@ public class MiniPlayer extends Plugin {
     // PiP pauses the activity while it remains visible. Only stop when actually hidden.
     @Override protected void handleOnStop() {
         stopped = true;
+        retryPending = false;
         main.removeCallbacksAndMessages(null);
         if (player != null) { player.pause(); updateSession(); }
     }
     @Override protected void handleOnStart() {
         stopped = false;
-        if (player != null && !paused && attempts <= 3) retry.run();
+        if (player != null && !paused && attempts <= (live ? LivePlayback.MAX_RETRIES : 3)) retry.run();
     }
     private void release() {
+        retryPending = false;
         main.removeCallbacksAndMessages(null);
         if (player == null) return;
         video.setKeepScreenOn(false);

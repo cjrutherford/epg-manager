@@ -54,6 +54,7 @@ export interface BuiltInPresetDto {
 
 /** A standing "record every episode of this show on this channel" instruction. */
 export interface SeriesRule {
+    scope: 'channel' | 'guide';
     id: number;
     channel_id: string;
     series_title: string;

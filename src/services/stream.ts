@@ -86,14 +86,15 @@ export class StreamManager {
     }
 
     static async startStream(id: string, url: string): Promise<string> {
+        if (!id || id === '.' || id === '..' || /[\\/\0]/.test(id)) throw new Error('Invalid stream ID');
         const existing = activeStreams.get(id);
-        if (existing && this.stalled(existing, Date.now())) this.stopStream(id);
+        if (existing && (existing.process.exitCode !== null || existing.process.killed || this.stalled(existing, Date.now()))) this.stopStream(id);
         // If already running and manifest exists, bump keep-alive and return
         if (activeStreams.has(id)) {
             this.keepAlive(id);
             const m3u8Path = path.join(this.streamsDir, id, 'index.m3u8');
             if (fs.existsSync(m3u8Path)) {
-                return `/files/streams/${id}/index.m3u8`;
+                return `/files/streams/${encodeURIComponent(id)}/index.m3u8`;
             }
             // Manifest not yet ready — fall through to wait below
         } else {
@@ -111,13 +112,13 @@ export class StreamManager {
 
             // FFmpeg args:
             //   -headers:           pass browser User-Agent & Accept headers to survive provider checks
-            //   -reconnect flags:   reconnect on network drops AND EOF
+            //   -reconnect flags:   retry network drops and transient HTTP failures
             //   -fflags +genpts:    fix missing/bad PTS so HLS segments are well-formed
             //   -analyzeduration / -probesize: faster startup
             //   -c copy:            no transcode — low CPU
             //   -hls_time 4:        4-second segments
             //   -hls_list_size 10:  keep 10 segments in the playlist (40s sliding window)
-            //   -hls_flags ...:     independent segments + append_list (keeps playlist stable)
+            //   -hls_flags ...:     publish completed files atomically and leave live playlists open
             //                       + delete_segments so files leaving the window are removed;
             //                       without it a session grows on disk for as long as it runs
             //   -hls_delete_threshold 6: keep 6 expired segments past the window as slack for
@@ -127,7 +128,11 @@ export class StreamManager {
             const ffmpeg = spawn('ffmpeg', [
                 '-y',
                 ...inputHeaders({ ...source, userAgent: source.userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36' }),
-                '-http_persistent',    '0',
+                // This demuxer option causes direct MPEG-TS inputs to fail at open.
+                ...(/\.m3u8(?:[?#]|$)/i.test(source.url) ? ['-http_persistent', '0'] : []),
+                '-rw_timeout',         '12000000',
+                '-reconnect_on_network_error', '1',
+                '-reconnect_on_http_error', '429,5xx',
                 '-reconnect',          '1',
                 '-reconnect_streamed', '1',
                 '-reconnect_delay_max','10',
@@ -139,7 +144,9 @@ export class StreamManager {
                 '-f', 'hls',
                 '-hls_time',           '4',
                 '-hls_list_size',      '10',
-                '-hls_flags',          'independent_segments+append_list+delete_segments',
+                // Keep new segment URLs distinct from cached segments after a restart.
+                '-hls_start_number_source', 'epoch',
+                '-hls_flags',          'independent_segments+temp_file+omit_endlist+delete_segments',
                 '-hls_delete_threshold', '6',
                 '-hls_segment_type',   'mpegts',
                 '-max_muxing_queue_size', '2048',
@@ -187,7 +194,14 @@ export class StreamManager {
         let attempts = 0;
         const maxAttempts = 60; // up to 30 seconds
 
+        const owner = activeStreams.get(id)!;
         while (attempts < maxAttempts) {
+            // Other viewers may already have started a replacement while we slept.
+            if (activeStreams.get(id) !== owner) throw new Error('Stream was replaced');
+            if (owner.process.killed || owner.process.exitCode !== null) {
+                this.stopStream(id);
+                throw new Error('Stream failed to start — channel may be offline.');
+            }
             // Count .ts segment files written so far
             let segCount = 0;
             try {
@@ -195,22 +209,14 @@ export class StreamManager {
             } catch (_) { }
 
             if (segCount >= 1 && fs.existsSync(m3u8Path)) {
-                return `/files/streams/${id}/index.m3u8`;
-            }
-
-            // If ffmpeg has already exited, it failed
-            const st = activeStreams.get(id);
-            if (!st || st.process.killed || st.process.exitCode !== null) {
-                activeStreams.delete(id);
-                try { fs.rmSync(strDir, { recursive: true, force: true }); } catch (_) { }
-                throw new Error('Stream failed to start — channel may be offline.');
+                return `/files/streams/${encodeURIComponent(id)}/index.m3u8`;
             }
 
             await new Promise(r => setTimeout(r, 500));
             attempts++;
         }
 
-        this.stopStream(id);
+        if (activeStreams.get(id) === owner) this.stopStream(id);
         throw new Error('Timeout waiting for stream buffer — channel might be offline.');
     }
 

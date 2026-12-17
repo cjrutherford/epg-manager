@@ -49,3 +49,45 @@ it('restarts a frozen playlist despite keepalives and ignores late exits from th
     StreamManager.cleanup();
     expect(encoders[1].kill).toHaveBeenCalled();
 });
+
+it('isolates pending viewers from a replacement and shares the new encoder', async () => {
+    const encoder = () => Object.assign(new EventEmitter(), {kill:jest.fn(), exitCode:null});
+    const first = encoder(), second = encoder();
+    spawn.mockClear().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const tune = () => StreamManager.startStream('sports', 'https://example.org/live');
+    const waiting = expect(tune()).rejects.toThrow('replaced');
+    first.emit('close');
+    const viewers = [tune(), tune()];
+    const dir = path.join(StreamManager.streamsDir, 'sports');
+    fs.writeFileSync(path.join(dir, 'index0.ts'), 'segment');
+    fs.writeFileSync(path.join(dir, 'index.m3u8'), '#EXTM3U\n');
+    await jest.advanceTimersByTimeAsync(500);
+    await waiting;
+    expect(await Promise.all(viewers)).toEqual(Array(2).fill('/files/streams/sports/index.m3u8'));
+    expect(second.kill).not.toHaveBeenCalled();
+    expect(spawn).toHaveBeenCalledTimes(2);
+});
+
+it('rejects unsafe stream directories before spawning', async () => {
+    for (const id of ['..', '.', '../channel', 'a/b', 'a\\b', '']) {
+        await expect(StreamManager.startStream(id, 'https://example.org')).rejects.toThrow('Invalid stream ID');
+    }
+});
+
+it('uses HLS input options only for playlists and retries transient HTTP failures on both formats', async () => {
+    spawn.mockClear().mockImplementation((_cmd: string, args: string[]) => {
+        const manifest = args[args.length - 1];
+        fs.writeFileSync(path.join(path.dirname(manifest), 'index0.ts'), 'segment');
+        fs.writeFileSync(manifest, '#EXTM3U\n');
+        return Object.assign(new EventEmitter(), {kill:jest.fn(), exitCode:null});
+    });
+    await StreamManager.startStream('transport', 'http://example.org/stream.ts');
+    await StreamManager.startStream('playlist', 'http://example.org/stream.m3u8?token=fixture');
+    const [direct, playlist] = spawn.mock.calls.map((call: any[]) => call[1]);
+    expect(direct).not.toContain('-http_persistent');
+    expect(playlist).toContain('-http_persistent');
+    for (const args of [direct, playlist]) {
+        expect(args[args.indexOf('-reconnect_on_http_error') + 1]).toBe('429,5xx');
+        expect(args[args.indexOf('-hls_flags') + 1]).toContain('omit_endlist');
+    }
+});

@@ -8,7 +8,6 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import androidx.media3.common.*;
-import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 import org.json.*;
@@ -58,17 +57,28 @@ public class MainActivity extends Activity {
         root.addView(video);
         chrome = new TvChrome(this, root, server);
         setContentView(root);
-        player = new ExoPlayer.Builder(this).setLoadControl(new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(5000, 15000, 1500, 3000).setTargetBufferBytes(12 * 1024 * 1024).build()).build();
+        player = LivePlayback.create(this);
         video.setPlayer(player);
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException error) {
-                failed = true;
-                message("Stream unavailable     OK  Choose channel     →  Retry", false);
+                recover();
+            }
+            @Override public void onIsPlayingChanged(boolean active) {
+                main.removeCallbacks(stable);
+                if (active && !recorded) {
+                    failed = false;
+                    retryPending = false;
+                    main.removeCallbacks(retry);
+                    main.postDelayed(stable, LivePlayback.STABLE_MS);
+                }
             }
             @Override public void onPlaybackStateChanged(int state) {
-                if (state == Player.STATE_READY && playing != null && !recorded && digits.isEmpty())
+                main.removeCallbacks(stall);
+                if (state == Player.STATE_BUFFERING && !recorded && foreground)
+                    main.postDelayed(stall, LivePlayback.STALL_MS);
+                if (state == Player.STATE_ENDED && !recorded) recover();
+                if (state == Player.STATE_READY && page == Page.LIVE && playing != null && !recorded && digits.isEmpty())
                     message(playing.number + "    " + playing.name + "     •     " + playing.listing(true) + "     /     OK  Guide     ←  Server", true);
                 if (state == Player.STATE_ENDED && recorded) tune(playing);
             }
@@ -128,16 +138,61 @@ public class MainActivity extends Activity {
         play(channel.url, false);
     }
 
+    private boolean retryPending;
+    private int attempts;
+    private final Runnable stable = () -> attempts = 0;
+    private final Runnable stall = this::recover;
+    private final Runnable retry = () -> {
+        retryPending = false;
+        if (!foreground || recorded || playing == null || player.isPlaying()) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null) return;
+        player.setMediaItem(item);
+        player.prepare();
+        player.play();
+        armBufferTimeout();
+    };
+
+    private void armBufferTimeout() {
+        main.removeCallbacks(stall);
+        if (!recorded && foreground && player.getPlaybackState() == Player.STATE_BUFFERING)
+            main.postDelayed(stall, LivePlayback.STALL_MS);
+    }
+
+    private void cancelRecovery() {
+        main.removeCallbacks(stall);
+        main.removeCallbacks(stable);
+        retryPending = false;
+        main.removeCallbacks(retry);
+    }
+
+    private void recover() {
+        if (!foreground || playing == null || failed || retryPending) return;
+        main.removeCallbacks(stall);
+        if (recorded || ++attempts > LivePlayback.MAX_RETRIES) {
+            failed = true;
+            player.stop();
+            message("Stream unavailable     OK  Choose channel     →  Retry", false);
+            return;
+        }
+        if (page == Page.LIVE) message("Reconnecting  " + playing.name + "     •     " + attempts, false);
+        retryPending = true;
+        main.postDelayed(retry, LivePlayback.delay(attempts));
+    }
+
     private void play(String url, boolean recording) {
+        cancelRecovery();
+        attempts = 0;
         live();
         recorded = recording;
         failed = false;
         message(recording ? "Opening recording…" : "Tuning  " + playing.name, true);
         MediaItem.Builder item = new MediaItem.Builder().setUri(url.startsWith("/") ? server + url : url);
-        if (!recording) item.setMimeType(MimeTypes.APPLICATION_M3U8);
+        if (!recording) LivePlayback.configure(item);
         player.setMediaItem(item.build());
         player.prepare();
         player.setPlayWhenReady(foreground);
+        armBufferTimeout();
         main.removeCallbacks(ping);
         ping.run();
     }
@@ -409,17 +464,26 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         foreground = true;
-        if (!recorded && playing != null) player.seekToDefaultPosition();
+        if (!recorded && playing != null) {
+            if (player.getPlaybackState() == Player.STATE_IDLE || player.getPlaybackState() == Player.STATE_ENDED) {
+                failed = false;
+                attempts = 0;
+                retry.run();
+            } else player.seekToDefaultPosition();
+            armBufferTimeout();
+        }
         player.play();
         ping.run();
     }
     @Override protected void onStop() {
         foreground = false;
+        cancelRecovery();
         main.removeCallbacks(ping);
         player.pause();
         super.onStop();
     }
     @Override protected void onDestroy() {
+        retryPending = false;
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         chrome.release();

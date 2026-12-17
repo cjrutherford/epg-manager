@@ -94,6 +94,8 @@ export class WatchComponent implements OnInit, OnDestroy {
     watchScheduleSelectedProgram: any = null;
     watchScheduleSearch = '';
     watchScheduleRecordSeries = false;
+    watchSeriesScope: 'channel' | 'guide' = 'channel';
+    get serverRecorder(): boolean { return this.dvr.preferredDestination() === 'server'; }
     watchSchedule = { channelId: '', title: '', startTime: '', endTime: '' };
     guideStart: Date | null = null;
     guideHours = 3;
@@ -146,6 +148,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
     @HostListener('window:phonefailed')
     onFailed() {
+        clearInterval(this.keepAliveInterval);
         this.loading = this.reconnecting = false;
         this.error = 'Stream unavailable';
     }
@@ -217,12 +220,13 @@ export class WatchComponent implements OnInit, OnDestroy {
 
     private hls: any = null;
     private Hls: any = null;
+    private playbackEvents?: AbortController;
     private watchdogInterval: any = null;
     private keepAliveInterval: any = null;
     private streamStartTimer: any = null;
     reconnecting = false;
     reconnectAttempt = 0;
-    maxReconnectAttempts = 3;
+    maxReconnectAttempts = 10;
 
     // Responsive
     isMobile = false;
@@ -468,9 +472,8 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
-        clearInterval(this.keepAliveInterval);
+        this.cancelPlayback();
         if (this.phone) void mobilePlayer.control({action:'stop'});
-        if (this.hls) { this.hls.destroy(); this.hls = null; }
         if (this.castSub) { this.castSub.unsubscribe(); this.castSub = null; }
         if (this.recordingsSub) { this.recordingsSub.unsubscribe(); this.recordingsSub = null; }
         if (this.jobStatusSub) { this.jobStatusSub.unsubscribe(); this.jobStatusSub = null; }
@@ -488,8 +491,6 @@ export class WatchComponent implements OnInit, OnDestroy {
         clearTimeout(this.idleTimer);
         clearInterval(this.currentTimeInterval);
         clearInterval(this.diagnosticsInterval);
-        clearInterval(this.watchdogInterval);
-        this.clearStreamStartWatchdog();
         if (this.isBrowser) {
             document.removeEventListener('mousemove', this.boundDragMove);
             document.removeEventListener('mouseup', this.boundDragEnd);
@@ -649,7 +650,7 @@ export class WatchComponent implements OnInit, OnDestroy {
             if (prevPlayingId && !this.channels.some(c => String(c.id) === prevPlayingId)) {
                 this.currentChannelIndex = -1;
                 // stop current stream if the channel itself was disabled
-                if (this.hls) { this.hls.destroy(); this.hls = null; }
+                this.cancelPlayback();
                 if (this.videoRef?.nativeElement) {
                     this.videoRef.nativeElement.pause();
                     this.videoRef.nativeElement.removeAttribute('src');
@@ -1078,16 +1079,7 @@ export class WatchComponent implements OnInit, OnDestroy {
 
             this.error = 'This channel is not responding. It may be offline, or the stream may have moved.';
             this.loading = false;
-            this.reconnecting = false;
-            this.reconnectAttempt = 0;
-            if (this.hls) {
-                this.hls.destroy();
-                this.hls = null;
-            }
-            if (this.watchdogInterval) {
-                clearInterval(this.watchdogInterval);
-                this.watchdogInterval = null;
-            }
+            // Offer manual controls while a cold server tune continues in the background.
             this.cdr.detectChanges();
         }, 12000);
     }
@@ -1105,26 +1097,15 @@ export class WatchComponent implements OnInit, OnDestroy {
             return;
         }
 
-        this.clearStreamStartWatchdog();
+        this.cancelPlayback();
         this.loading = !!url && !this.isCasting;
         this.error = '';
         this.reconnecting = false;
         this.reconnectAttempt = 0;
 
-        if (this.watchdogInterval) {
-            clearInterval(this.watchdogInterval);
-            this.watchdogInterval = null;
-        }
-
-        if (this.hls) {
-            this.hls.destroy();
-            this.hls = null;
-        }
-
         if (this.videoRef?.nativeElement) {
             this.videoRef.nativeElement.pause();
             this.videoRef.nativeElement.removeAttribute('src');
-            this.videoRef.nativeElement.onplaying = null;
             this.videoRef.nativeElement.load();
         }
 
@@ -1136,7 +1117,6 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         if (this.phone) {
             this.localVideo = url.startsWith('blob:');
-            ++this.streamGeneration;
             if (!this.localVideo && !this.isCasting && !forceCast) {
                 this.startPhoneVideo(url, true);
                 return;
@@ -1168,7 +1148,7 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         // Dynamic import of hls.js for SSR compatibility
         // Track generation to guard against race conditions on rapid channel switches
-        const gen = ++this.streamGeneration;
+        const gen = this.streamGeneration;
         if (!this.Hls) {
             import('hls.js').then((mod) => {
                 if (gen !== this.streamGeneration) return; // channel changed while loading
@@ -1210,258 +1190,150 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.keepAliveInterval = setInterval(ping, 10000);
     }
 
-        private setupHlsPlayback(url: string, video: HTMLVideoElement): void {
-        this.startKeepAlive(url);
+    private cancelPlayback(): void {
+        ++this.streamGeneration;
+        this.clearStreamStartWatchdog();
+        clearInterval(this.keepAliveInterval);
+        clearInterval(this.watchdogInterval);
+        this.playbackEvents?.abort();
+        this.hls?.destroy();
+        this.hls = null;
+    }
 
+    private setupHlsPlayback(url: string, video: HTMLVideoElement): void {
+        const live = !url.startsWith('blob:');
+        if (live) this.startKeepAlive(url);
         const Hls = this.Hls;
-        if (Hls.isSupported()) {
-            const hls = new Hls({
-                enableWorker: true,
-                lowLatencyMode: true,
-                backBufferLength: 90,
-                maxBufferLength: 30,
-                maxMaxBufferLength: 60,
-                liveSyncDurationCount: 3,
-                liveMaxLatencyDurationCount: 10,
-                liveDurationInfinity: true,
-                manifestLoadingTimeOut: 10000,
-                manifestLoadingMaxRetry: 5,
-                fragLoadingTimeOut: 10000,
-                fragLoadingMaxRetry: 5,
-                startFragPrefetch: true,
-                renderTextTracksNatively: true,
-            });
+        const events = this.playbackEvents = new AbortController();
+        const signal = events.signal;
+        let attempts = 0;
+        let retryAt = 0;
+        let lastTime = video.currentTime;
+        let lastAdvance = Date.now();
+        let stableSince = 0;
+        let started = false;
+        let paused = false;
+        let exhausted = false;
 
-            this.hls = hls;
-
-            let networkRetryCount = 0;
-            let mediaRetryCount = 0;
-            const maxRetries = 3;
-
-            hls.loadSource(url);
-            hls.attachMedia(video);
-
-            const resetLoadingState = () => {
-                this.clearStreamStartWatchdog();
-                this.loading = false;
-                this.reconnecting = false;
-                this.reconnectAttempt = 0;
-                networkRetryCount = 0;
-                mediaRetryCount = 0;
-                this.cdr.detectChanges();
-            };
-
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                resetLoadingState();
-                video.play().catch(() => { });
-            });
-
-            hls.on(Hls.Events.FRAG_LOADED, () => {
-                if (this.loading || this.reconnecting) {
-                    resetLoadingState();
-                }
-            });
-
-            video.onplaying = () => {
-                resetLoadingState();
-            };
-
-            hls.on(Hls.Events.ERROR, (_: any, data: any) => {
-                if (data.fatal) {
-                    console.warn(`HLS fatal error: ${data.type} - ${data.details}`);
-                    this.reconnecting = true;
-                    this.loading = true;
-
-                    if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-                        networkRetryCount++;
-                        this.reconnectAttempt = networkRetryCount;
-                        this.cdr.detectChanges();
-
-                        if (networkRetryCount <= maxRetries) {
-                            console.log(`Retrying network connection (${networkRetryCount}/${maxRetries})...`);
-                            setTimeout(() => {
-                                if (this.hls === hls) {
-                                    hls.startLoad(-1);
-                                    video.play().catch(() => {});
-                                }
-                            }, 1500);
-                        } else {
-                            console.error('Max network retries exceeded. Full stream re-tune...');
-                            networkRetryCount = 0;
-                            if (this.currentChannel?.stream_url) {
-                                this.playStream(this.currentChannel.stream_url);
-                            }
-                        }
-                    } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-                        mediaRetryCount++;
-                        this.reconnectAttempt = mediaRetryCount;
-                        this.cdr.detectChanges();
-
-                        if (mediaRetryCount <= 1) {
-                            console.log('Attempting media error recovery...');
-                            hls.recoverMediaError();
-                            video.play().catch(() => {});
-                        } else if (mediaRetryCount === 2) {
-                            console.log('Swapping audio codec...');
-                            hls.swapAudioCodec();
-                            hls.recoverMediaError();
-                            video.play().catch(() => {});
-                        } else {
-                            console.error('Max media recovery retries exceeded. Re-tuning stream...');
-                            mediaRetryCount = 0;
-                            if (this.currentChannel?.stream_url) {
-                                this.playStream(this.currentChannel.stream_url);
-                            }
-                        }
-                    } else {
-                        this.clearStreamStartWatchdog();
-                        this.error = 'Stream playback failed';
-                        this.loading = false;
-                        this.reconnecting = false;
-                        hls.destroy();
-                        this.cdr.detectChanges();
-                    }
-                }
-            });
-
-            // Watchdog Stall Checker
-            let lastCurrentTime = -1;
-            let lastTimeChanged = Date.now();
-            if (this.watchdogInterval) {
-                clearInterval(this.watchdogInterval);
-            }
-
-            this.watchdogInterval = setInterval(() => {
-                if (!this.hls || this.hls !== hls) return;
-
-                if (video.paused || video.ended) {
-                    lastTimeChanged = Date.now();
-                    lastCurrentTime = video.currentTime;
-                    return;
-                }
-
-                if (video.currentTime === lastCurrentTime) {
-                    const stallDuration = Date.now() - lastTimeChanged;
-                    
-                    if (stallDuration > 4000) {
-                        console.warn(`Playback watchdog: Stalled for ${Math.floor(stallDuration / 1000)}s!`);
-                        this.reconnecting = true;
-                        this.loading = true;
-                        networkRetryCount++;
-                        this.reconnectAttempt = networkRetryCount;
-                        this.cdr.detectChanges();
-
-                        // Try jump ahead if buffer exists
-                        if (video.buffered.length > 0) {
-                            const bufEnd = video.buffered.end(video.buffered.length - 1);
-                            if (bufEnd > video.currentTime + 1) {
-                                console.log('Watchdog: Jumping to buffered position...');
-                                video.currentTime = bufEnd - 0.5;
-                            }
-                        }
-
-                        if (stallDuration > 12000) {
-                            console.error('Watchdog: Stall extended beyond 12s. Re-tuning stream...');
-                            lastTimeChanged = Date.now();
-                            if (this.currentChannel?.stream_url) {
-                                this.playStream(this.currentChannel.stream_url);
-                            }
-                        } else {
-                            hls.startLoad(-1);
-                            hls.recoverMediaError();
-                            video.play().catch(() => {});
-                        }
-                    }
-                } else {
-                    lastCurrentTime = video.currentTime;
-                    lastTimeChanged = Date.now();
-                    if (this.loading || this.reconnecting) {
-                        resetLoadingState();
-                    }
-                }
-            }, 1000);
-
-        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = url;
-            let nativeRetryCount = 0;
-
-            if (this.watchdogInterval) {
-                clearInterval(this.watchdogInterval);
-            }
-
-            video.addEventListener('loadedmetadata', () => { 
-                this.clearStreamStartWatchdog();
-                this.loading = false; 
-                this.reconnecting = false;
-                this.reconnectAttempt = 0;
-                nativeRetryCount = 0;
-                this.cdr.detectChanges();
-                video.play().catch(() => { }); 
-            }, { once: true });
-            
-            const streamGenAtSetup = this.streamGeneration;
-            const handleNativeError = () => {
-                if (streamGenAtSetup !== this.streamGeneration) return;
-                nativeRetryCount++;
-                this.reconnectAttempt = nativeRetryCount;
+        const recover = () => {
+            if (signal.aborted || paused || retryAt || exhausted) return;
+            stableSince = 0;
+            if (!live || attempts >= this.maxReconnectAttempts) {
+                exhausted = true;
+                this.cancelPlayback();
+                this.error = 'Playback failed. Please retry the connection.';
+                this.reconnecting = this.loading = false;
+            } else {
+                retryAt = Date.now() + Math.min(15000, 1000 * 2 ** attempts);
+                this.reconnectAttempt = ++attempts;
                 this.reconnecting = true;
-                this.loading = true;
-                this.cdr.detectChanges();
+                this.loading = !this.error && (video.paused || video.readyState < 3);
+            }
+            this.cdr.markForCheck();
+        };
 
-                if (nativeRetryCount <= 3) {
-                    setTimeout(() => {
-                        if (streamGenAtSetup !== this.streamGeneration) return;
-                        video.load();
-                        video.play().catch(() => { });
-                    }, 2000);
-                } else {
-                    this.error = 'Playback failed';
-                    this.loading = false;
-                    this.reconnecting = false;
+        const play = () => {
+            if (!paused && !signal.aborted) video.play().catch(err => {
+                if (err.name === 'NotAllowedError' && !signal.aborted) {
+                    paused = true;
                     this.clearStreamStartWatchdog();
-                    this.cdr.detectChanges();
+                    this.loading = this.reconnecting = false;
+                    this.cdr.markForCheck();
                 }
-            };
-            video.addEventListener('error', handleNativeError, { once: true });
+            });
+        };
+        const open = () => {
+            started = false;
+            retryAt = stableSince = 0;
+            lastAdvance = Date.now();
+            lastTime = 0;
+            this.hls?.destroy();
+            this.hls = null;
+            if (Hls.isSupported()) {
+                const hls = this.hls = new Hls({
+                    lowLatencyMode: false,
+                    backBufferLength: 30,
+                    maxBufferLength: 30,
+                    liveSyncDurationCount: 4,
+                    liveMaxLatencyDurationCount: 9,
+                    liveDurationInfinity: live,
+                    manifestLoadingTimeOut: 35000,
+                    levelLoadingTimeOut: 35000,
+                    startFragPrefetch: true,
+                });
+                hls.on(Hls.Events.ERROR, (_: unknown, data: { fatal: boolean }) => {
+                    if (this.hls === hls && data.fatal) recover();
+                });
+                hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                    if (this.hls === hls) play();
+                });
+                hls.loadSource(url);
+                hls.attachMedia(video);
+            } else {
+                video.src = url;
+                video.load();
+                play();
+            }
+        };
 
-            let lastCurrentTime = -1;
-            let lastTimeChanged = Date.now();
-            this.watchdogInterval = setInterval(() => {
-                if (video.paused || video.ended) {
-                    lastTimeChanged = Date.now();
-                    lastCurrentTime = video.currentTime;
+        video.addEventListener('error', () => { if (video.error) recover(); }, {signal});
+        video.addEventListener('ended', () => { if (live) recover(); }, {signal});
+        video.addEventListener('playing', () => {
+            started = true;
+        }, {signal});
+        video.addEventListener('pause', () => {
+            if (!started || video.ended || video.error || !video.paused) return;
+            paused = true;
+            stableSince = 0;
+            this.loading = this.reconnecting = false;
+            this.cdr.markForCheck();
+        }, {signal});
+        video.addEventListener('play', () => {
+            paused = false;
+            lastAdvance = Date.now();
+        }, {signal});
+        window.addEventListener('online', () => {
+            if (retryAt) retryAt = Date.now();
+        }, {signal});
+
+        // Give HLS its own fragment retries. Reopen only after a fatal error,
+        // an unexpected live end, or a sustained lack of playback progress.
+        this.watchdogInterval = setInterval(() => {
+            if (paused || signal.aborted || (!live && video.ended)) return;
+            const now = Date.now();
+            if (retryAt) {
+                // A fatal playlist request can arrive well before the buffer runs dry.
+                // Let those frames play instead of destroying the decoder immediately.
+                if (!video.paused && video.readyState >= 3 && video.currentTime > lastTime) {
+                    lastTime = video.currentTime;
                     return;
                 }
-
-                if (video.currentTime === lastCurrentTime) {
-                    const stallDuration = Date.now() - lastTimeChanged;
-                    if (stallDuration > 5000) {
-                        console.warn('Native playback watchdog: Stalled stream detected!');
-                        this.reconnecting = true;
-                        this.loading = true;
-                        nativeRetryCount++;
-                        this.reconnectAttempt = nativeRetryCount;
-                        this.cdr.detectChanges();
-
-                        lastTimeChanged = Date.now();
-
-                        if (nativeRetryCount <= 3) {
-                            video.load();
-                            video.play().catch(() => { });
-                        } else {
-                            console.error('Native watchdog: Max retries exceeded.');
-                            this.error = 'Playback stalled';
-                            this.loading = false;
-                            this.reconnecting = false;
-                            this.cdr.detectChanges();
-                        }
-                    }
-                } else {
-                    lastCurrentTime = video.currentTime;
-                    lastTimeChanged = Date.now();
+                if (!this.loading && !this.error) {
+                    this.loading = true;
+                    this.cdr.markForCheck();
                 }
-            }, 1000);
-        }
+                if (navigator.onLine && now >= retryAt) open();
+                return;
+            }
+            if (!video.paused && video.readyState >= 2 && video.currentTime > lastTime) {
+                lastAdvance = now;
+                started = true;
+                stableSince ||= now;
+                if (now - stableSince >= 45000) attempts = 0;
+                this.clearStreamStartWatchdog();
+                if (this.loading || this.reconnecting || this.error) {
+                    this.loading = this.reconnecting = false;
+                    this.error = '';
+                    this.reconnectAttempt = 0;
+                    this.cdr.markForCheck();
+                }
+            } else {
+                stableSince = 0;
+                if (now - lastAdvance >= (started ? 18000 : 38000)) recover();
+            }
+            lastTime = video.currentTime;
+        }, 1000);
+        open();
     }
 
     private startDiagnostics(): void {
@@ -1529,25 +1401,13 @@ export class WatchComponent implements OnInit, OnDestroy {
 
     playSystemRecording(rec: SystemRecording): void {
         if (!rec.url || !this.videoRef?.nativeElement) return;
+        this.cancelPlayback();
         if (this.phone) {
-            ++this.streamGeneration;
-            this.hls?.destroy();
-            this.hls = null;
-            clearInterval(this.watchdogInterval);
-            this.clearStreamStartWatchdog();
             this.videoRef.nativeElement.pause();
             this.dvrOpen = false;
             this.playingRecording = rec.program_title;
             this.startPhoneVideo(rec.url, false);
             return;
-        }
-        if (this.hls) {
-            this.hls.destroy();
-            this.hls = null;
-        }
-        if (this.watchdogInterval) {
-            clearInterval(this.watchdogInterval);
-            this.watchdogInterval = null;
         }
         this.dvrOpen = false;
         this.loading = false;
@@ -1596,6 +1456,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.watchScheduleSelectedProgram = null;
         this.watchScheduleSearch = '';
         this.watchScheduleRecordSeries = false;
+        this.watchSeriesScope = 'channel';
         this.showWatchScheduleModal = true;
         if (this.watchSchedule.channelId) {
             await this.onWatchScheduleChannelSelect();
@@ -1608,6 +1469,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.watchScheduleSelectedProgram = null;
         this.watchScheduleSearch = '';
         this.watchScheduleRecordSeries = false;
+        this.watchSeriesScope = 'channel';
         if (!this.watchSchedule.channelId) return;
         const channel = this.channels.find(ch => ch.id === this.watchSchedule.channelId);
         if (channel?.programs?.length) {
@@ -1631,7 +1493,8 @@ export class WatchComponent implements OnInit, OnDestroy {
 
     selectWatchScheduleProgram(program: any): void {
         this.watchScheduleSelectedProgram = program;
-        this.watchScheduleRecordSeries = this.watchScheduleRecordSeries && this.isSeriesCandidate(program, this.watchSchedulePrograms);
+        this.watchScheduleRecordSeries = false;
+        this.watchSeriesScope = 'channel';
         this.watchSchedule.title = program.title || '';
         const start = this.parseEpgTime(program.start);
         const stop = this.parseEpgTime(program.stop);
@@ -1649,9 +1512,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         }
 
         const selected = this.watchScheduleSelectedProgram;
-        const wantsSeries = this.watchScheduleRecordSeries
-            && !!selected
-            && this.isSeriesCandidate(selected, this.watchSchedulePrograms);
+        const wantsSeries = this.watchScheduleRecordSeries && !!selected?.title;
 
         // The same request shape the admin screen sends. DvrService decides
         // where it goes: the server when signed in, this browser otherwise.
@@ -1680,7 +1541,7 @@ export class WatchComponent implements OnInit, OnDestroy {
             };
 
         try {
-            const outcome = await this.dvr.schedule({ channel, programme, series: wantsSeries });
+            const outcome = await this.dvr.schedule({ channel, programme, series: wantsSeries, seriesScope: this.watchSeriesScope });
             this.toast.show(outcome.message, 'success');
             this.showWatchScheduleModal = false;
             await this.loadRecordings();
@@ -2105,25 +1966,15 @@ export class WatchComponent implements OnInit, OnDestroy {
         }
     }
 
-    async recordSeries(channel: Channel, program: any) {
+    recordSeries(channel: Channel, program: any): void {
         this.contextMenu.visible = false;
+        this.watchSchedule.channelId = channel.id;
+        this.watchSchedulePrograms = channel.programs?.length ? channel.programs : [program];
+        this.watchScheduleSearch = '';
+        this.selectWatchScheduleProgram(program);
+        this.watchScheduleRecordSeries = true;
+        this.showWatchScheduleModal = true;
         this.cdr.markForCheck();
-
-        if (!this.isSeriesCandidate(program, channel.programs || [])) {
-            this.toast.show('Series recording is only available for shows with episode metadata', 'warning');
-            return;
-        }
-
-        try {
-            // One request. The server keeps the rule and books episodes as the
-            // guide grows; looping the loaded window here only ever caught what
-            // was already on screen.
-            const outcome = await this.dvr.schedule({ channel, programme: program, series: true });
-            this.toast.show(outcome.message, 'success');
-            await this.loadRecordings();
-        } catch (e) {
-            this.toast.show(this.dvr.describeError(e, 'Failed to schedule that series'), 'error');
-        }
     }
 
     getRecordingForProgram(channelId: string | undefined, programStart: string, programEnd: string): any | null {

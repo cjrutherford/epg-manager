@@ -764,15 +764,18 @@ export async function cleanupStaleRecordings(): Promise<void> {
 /**
  * Auto-schedule upcoming episodes matching saved series rules
  */
-export async function autoScheduleSeriesRules(): Promise<number> {
+export async function autoScheduleSeriesRules(ruleId?: number): Promise<number> {
     try {
-        const rulesRes = await db.execute('SELECT * FROM dvr_series_rules');
+        const rulesRes = await db.execute(ruleId
+            ? { sql: 'SELECT * FROM dvr_series_rules WHERE id = ?', args: [ruleId] }
+            : 'SELECT * FROM dvr_series_rules');
         if (rulesRes.rows.length === 0) return 0;
 
         const now = Date.now();
         let scheduledCount = 0;
 
         for (const rule of rulesRes.rows) {
+            const guide = rule.scope === 'guide';
             const channelId = String(rule.channel_id);
             const seriesTitle = String(rule.series_title || '').trim();
             if (!seriesTitle) continue;
@@ -781,27 +784,31 @@ export async function autoScheduleSeriesRules(): Promise<number> {
             // under the override id, so joining on matched_epg_id alone meant
             // series rules never fired for manually mapped channels.
             const progsRes = await db.execute({
-                sql: `SELECT ep.title, ep.start, ep.stop, ep.sub_title, ep.episode_num,
+                sql: `SELECT c.id AS channel_id, ep.title, ep.start, ep.stop, ep.sub_title, ep.episode_num,
                              ep.desc, ep.rating, ep.category, ep.icon,
                              c.name as channel_name, c.url as stream_url, c.tvg_logo as channel_logo
                       FROM channels c
                       LEFT JOIN manual_overrides mo ON mo.channel_id = c.id
                       JOIN epg_programs ep
                         ON ep.channel_id = COALESCE(mo.epg_id, c.matched_epg_id, c.id)
-                      WHERE c.id = ? AND c.enabled = 1
+                      WHERE ${guide ? '' : 'c.id = ? AND'} c.enabled = 1 AND LENGTH(TRIM(c.url)) > 0
                         AND LOWER(TRIM(ep.title)) = LOWER(TRIM(?))`,
-                args: [channelId, seriesTitle]
+                args: guide ? [seriesTitle] : [channelId, seriesTitle]
             });
 
             if (progsRes.rows.length === 0) continue;
 
             const existingRes = await db.execute({
-                sql: `SELECT program_title, start_time FROM scheduled_recordings WHERE channel_id = ?`,
-                args: [channelId]
+                sql: `SELECT channel_id, program_title, start_time FROM scheduled_recordings
+                      WHERE ${guide ? '' : 'channel_id = ? AND'} LOWER(TRIM(program_title)) = LOWER(TRIM(?))`,
+                args: guide ? [seriesTitle] : [channelId, seriesTitle]
             });
 
             const chosen = selectSchedulableEpisodes(
                 progsRes.rows.map(row => ({
+                    channelId: String(row.channel_id),
+                    channelName: String(row.channel_name || ''),
+                    streamUrl: String(row.stream_url),
                     title: String(row.title),
                     start: String(row.start),
                     stop: String(row.stop),
@@ -810,38 +817,42 @@ export async function autoScheduleSeriesRules(): Promise<number> {
                     description: row.desc ? String(row.desc) : null,
                     rating: row.rating ? String(row.rating) : null,
                     category: row.category ? String(row.category) : null,
-                    icon: row.icon ? String(row.icon) : null
+                    icon: String(row.icon || row.channel_logo || '')
                 })),
                 existingRes.rows.map(row => ({
+                    channelId: String(row.channel_id),
                     programTitle: String(row.program_title || ''),
                     startTimeIso: String(row.start_time || '')
                 })),
                 now
             );
 
-            const first = progsRes.rows[0];
             for (const episode of chosen) {
-                await db.execute({
+                const inserted = await db.execute({
                     sql: `INSERT INTO scheduled_recordings (
                             channel_id, channel_name, program_title, start_time, end_time, stream_url,
-                            thumbnail, sub_title, episode_num, description, rating, category, status
-                          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')`,
+                            thumbnail, sub_title, episode_num, description, rating, category, status, series_rule_id
+                          ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', id
+                            FROM dvr_series_rules WHERE id = ? AND NOT EXISTS (
+                                SELECT 1 FROM scheduled_recordings WHERE channel_id = ? AND start_time = ?
+                                AND LOWER(TRIM(program_title)) = LOWER(TRIM(?))
+                            )`,
                     args: [
-                        channelId,
-                        first.channel_name || null,
+                        episode.channelId!,
+                        episode.channelName || null,
                         episode.title,
                         episode.startTimeIso,
                         episode.endTimeIso,
-                        first.stream_url || '',
-                        episode.icon || first.channel_logo || null,
+                        episode.streamUrl!,
+                        episode.icon || null,
                         episode.subTitle || null,
                         episode.episodeNum || null,
                         episode.description || null,
                         episode.rating || null,
-                        episode.category || null
+                        episode.category || null, rule.id, episode.channelId!, episode.startTimeIso, episode.title
                     ]
                 });
-                scheduledCount++;
+                scheduledCount += inserted.rowsAffected;
             }
         }
 
