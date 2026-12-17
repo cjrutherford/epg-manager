@@ -1,0 +1,110 @@
+import { db, DB_DIR } from '../../../test/support/database';
+import { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
+import { gzipSync } from 'node:zlib';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import axios from 'axios';
+import AdmZip from 'adm-zip';
+import { updateIptvOrgData } from '../iptv-org';
+import { updateIptvOrgPlaylists } from '../iptv-org-playlists';
+import { fetchSource, fetchSourceStream, saveValidators, loadValidators } from '../sources/fetcher';
+
+jest.mock('axios', () => ({ get: jest.fn() }));
+const get = jest.mocked(axios.get);
+function archive(files: Record<string, string>) {
+    const zip = new AdmZip();
+    for (const [file, content] of Object.entries(files))
+        zip.addFile('snapshot/' + file, Buffer.from(content));
+    const data = zip.toBuffer();
+    get.mockResolvedValueOnce({ headers: { 'content-length': data.length }, data: Readable.from([data]) });
+}
+
+it('publishes parsed sites and keeps the last usable catalogue and preferences across an empty refresh', async () => {
+    const files = {
+        'node_modules/.fixture': '',
+        'sites/sample.org/sample.channels.xml':
+            '<channels><channel xmltv_id="news.us" site="sample.org" site_id="12" lang="en">News</channel></channels>',
+        'sites/empty.org/README': 'empty',
+    };
+    archive(files);
+    await updateIptvOrgData();
+    const channels = async () =>
+        (await db.execute("SELECT * FROM epg_source_channels WHERE site='sample.org'")).rows;
+    expect(await channels()).toMatchObject([{ xmltv_id: 'news.us', site_id: '12', name: 'News' }]);
+    await db.execute("UPDATE sources SET priority=72,enabled=0 WHERE site='sample.org'");
+    archive({ ...files, 'sites/sample.org/sample.channels.xml': '<channels/>' });
+    await updateIptvOrgData();
+    expect(await channels()).toHaveLength(1);
+    expect((await db.execute("SELECT * FROM sources WHERE site='sample.org'")).rows[0]).toMatchObject({
+        priority: 72,
+        enabled: 0,
+    });
+    expect(existsSync(join(DB_DIR, 'temp-download.zip'))).toBe(false);
+});
+
+it('replaces a playlist archive only after successful extraction', async () => {
+    archive({ 'countries/us.m3u': '#EXTM3U' });
+    await updateIptvOrgPlaylists();
+    get.mockResolvedValueOnce({ headers: {}, data: Readable.from(['bad archive']) });
+    await expect(updateIptvOrgPlaylists()).rejects.toThrow();
+    expect(readFileSync(join(DB_DIR, 'iptv-org-playlists/countries/us.m3u'), 'utf8')).toBe('#EXTM3U');
+    expect(existsSync(join(DB_DIR, 'temp-playlists.zip'))).toBe(false);
+});
+
+it('honours validators, limits and compression for local files and streams', async () => {
+    const path = join(DB_DIR, 'sample.xml.gz');
+    writeFileSync(path, gzipSync('listings'));
+    const read = await fetchSource(path, { gzip: true });
+    expect(read.body?.toString()).toBe('listings');
+    expect(await fetchSource(path, { lastModified: read.lastModified })).toMatchObject({ status: 304 });
+    await expect(fetchSource(path, { maxBytes: 1 })).rejects.toThrow(/cap/);
+    const stream = await fetchSourceStream(path, { gzip: true });
+    expect(await text(stream.stream!)).toBe('listings');
+    expect(await fetchSourceStream(path, { lastModified: stream.lastModified })).toMatchObject({
+        status: 304,
+    });
+});
+
+it('round trips HTTP validators and decodes both transfer modes', async () => {
+    const url = 'https://example.org/schedules.xml.gz';
+    const data = gzipSync('listings');
+    const headers = { etag: 'abc', 'last-modified': 'yesterday' };
+    expect((await loadValidators('sample')).etag).toBeNull();
+    get.mockResolvedValueOnce({ status: 200, data, headers });
+    const read = await fetchSource(url, { gzip: true });
+    expect(read.body?.toString()).toBe('listings');
+    await saveValidators('sample', { etag: read.etag!, lastModified: read.lastModified! });
+    const validators = await loadValidators('sample');
+    expect(validators).toEqual({ etag: 'abc', lastModified: 'yesterday' });
+    get.mockResolvedValueOnce({ status: 304, headers }).mockResolvedValueOnce({ status: 304, headers });
+    expect((await fetchSource(url, validators)).notModified).toBe(true);
+    expect((await fetchSourceStream(url, validators)).notModified).toBe(true);
+    get.mockResolvedValueOnce({ status: 200, data: Readable.from([data]), headers });
+    const stream = await fetchSourceStream(url, { gzip: true });
+    expect(await text(stream.stream!)).toBe('listings');
+    get.mockResolvedValueOnce({ status: 200, data, headers });
+    await expect(fetchSource(url, { maxBytes: 1 })).rejects.toThrow(/cap/);
+});
+
+it('waits for Retry-After, retries a connection reset and stops on a permanent failure', async () => {
+    jest.useFakeTimers();
+    try {
+        const url = 'https://example.org/list';
+        get.mockClear()
+            .mockRejectedValueOnce({ response: { status: 503, headers: { 'retry-after': '2' } } })
+            .mockRejectedValueOnce({ code: 'ECONNRESET' })
+            .mockResolvedValueOnce({ status: 200, headers: {}, data: Buffer.from('ok') });
+        const pending = fetchSource(url);
+        await jest.advanceTimersByTimeAsync(1999);
+        expect(get).toHaveBeenCalledTimes(1);
+        await jest.runAllTimersAsync();
+        expect((await pending).body?.toString()).toBe('ok');
+        expect(get).toHaveBeenCalledTimes(3);
+        get.mockRejectedValueOnce({ response: { status: 404 } });
+        await expect(fetchSource(url)).rejects.toMatchObject({ response: { status: 404 } });
+        expect(get).toHaveBeenCalledTimes(4);
+    } finally {
+        jest.useRealTimers();
+    }
+});

@@ -8,7 +8,7 @@ import { EPGGrabber, Channel as GrabberChannel } from 'epg-grabber';
 import merge from 'lodash.merge';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
-import { pathToFileURL } from 'url';
+import { loadSiteConfig } from './site-config';
 import { formatMemorySnapshot } from './memory';
 import { guideLookupIds } from './guide-matching';
 import { guideCoverage, storeGrabDay } from './guide-refresh';
@@ -330,9 +330,7 @@ export async function grabSiteBatchInProcess(
         }
         
         // Dynamically load site config
-        const configUrl = pathToFileURL(configPath).toString();
-        const configModule = await import(configUrl);
-        const siteConfig = configModule.default || configModule;
+        const siteConfig = await loadSiteConfig(configPath);
         const config = merge({}, defaultConfig, siteConfig);
         if (force) config.request.cache = false;
         
@@ -561,9 +559,7 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
                 continue;
             }
 
-            const configUrl = pathToFileURL(configPath).toString();
-            const configModule = await import(configUrl);
-            const siteConfig = configModule.default || configModule;
+            const siteConfig = await loadSiteConfig(configPath);
             const config = merge({}, defaultConfig, siteConfig);
             if (force) config.request.cache = false;
 
