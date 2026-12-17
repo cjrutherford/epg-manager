@@ -36,7 +36,11 @@ export class PhoneWatchComponent {
     guidePercent = 42;
 
     resizeGuide(width: number) {
-        const available = this.screen.nativeElement.closest('main')!.clientWidth;
+        if (!this.watch.phone) {
+            this.watch.resizeChannelList(width);
+            return;
+        }
+        const available = this.screen.nativeElement.closest('.watch-body')!.clientWidth;
         this.guidePercent = Math.max(0, Math.min(60, 100 * width / available));
     }
 
@@ -52,6 +56,7 @@ export class PhoneWatchComponent {
     constructor(private cd: ChangeDetectorRef) {}
 
     ngAfterViewInit() {
+        if (!this.watch.phone) return;
         this.resize = new ResizeObserver(() => this.position());
         this.resize.observe(this.screen.nativeElement);
         this.position();
@@ -61,13 +66,15 @@ export class PhoneWatchComponent {
         cancelAnimationFrame(this.frame);
     }
     get covered() {
+        if (!this.watch.phone) return false;
         const w = this.watch;
         return w.dvrOpen || w.serverSettingsOpen || w.showWatchScheduleModal || this.tab === 'more'
             || this.searching || w.localVideo || w.isCasting || !!w.error;
     }
     ngDoCheck() {
-        if (this.previousChannels !== this.watch.filteredChannels) {
-            this.previousChannels = this.watch.filteredChannels;
+        const channels = this.watch.phone ? this.watch.filteredChannels : this.watch.liveChannels;
+        if (this.previousChannels !== channels) {
+            this.previousChannels = channels;
             this.names.clear();
             const groups = new Set(this.previousChannels.flatMap(c => this.tags(c)));
             const preferred = ['News', 'Sports', 'Movies', 'Entertainment', 'Music', 'Kids'];
@@ -134,7 +141,7 @@ export class PhoneWatchComponent {
     }
     filter() {
         const q = this.query.trim().toLowerCase();
-        this.results = this.watch.filteredChannels.filter(c =>
+        this.results = (this.previousChannels || []).filter(c =>
             (this.tab !== 'favorites' || this.watch.isFavorite(c.id)) &&
             (!this.category || this.tags(c).includes(this.category)) &&
             (!q || c.name.toLowerCase().includes(q) || String(c.channel_number).includes(q) ||

@@ -84,6 +84,30 @@ export class WatchComponent implements OnInit, OnDestroy {
     hiddenChannels = new Set<string>();
 
     guideOpen = false;
+    channelListOpen = true;
+    channelListWidth = 408;
+    liveChannels: Channel[] = [];
+
+    toggleChannelList() {
+        if (this.guideOpen) {
+            this.toggleGuide();
+            this.channelListOpen = true;
+        } else {
+            this.channelListOpen = !this.channelListOpen;
+        }
+    }
+
+    togglePlayback() {
+        const video = this.videoRef?.nativeElement;
+        if (!video) return;
+        if (video.paused) video.play().catch(() => {});
+        else video.pause();
+    }
+
+    resizeChannelList(width: number) {
+        this.channelListWidth = Math.max(300, Math.min(innerWidth * 0.55, width));
+        this.cdr.markForCheck();
+    }
     private spatialNav: any = null;
 
     // UI auto-hide idle state
@@ -389,7 +413,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.currentTimeMs = Date.now();
         this.updateActiveProgram();
         this.currentTimeInterval = setInterval(() => {
-            if (this.phone && !this.nativePip && !this.guideLoading && this.guideEndMs && this.guideEndMs < Date.now() + 1800000) {
+            if (!this.guideStart && !this.nativePip && !this.guideLoading && this.guideEndMs && this.guideEndMs < Date.now() + 1800000) {
                 void this.loadGuide();
             }
             this.currentTimeMs = Date.now();
@@ -536,16 +560,14 @@ export class WatchComponent implements OnInit, OnDestroy {
     @HostListener('window:keydown', ['$event'])
     onKeydown(event: KeyboardEvent): void {
         if (!this.isBrowser) return;
-        if ((event.target as HTMLElement).tagName === 'INPUT') return;
+        if ((event.target as HTMLElement).matches('input, select, textarea')) return;
 
         switch (event.key) {
             case ' ':
             case 'k':
             case 'K':
                 if (this.videoRef?.nativeElement) {
-                    const video = this.videoRef.nativeElement;
-                    if (video.paused) video.play().catch(() => {});
-                    else video.pause();
+                    this.togglePlayback();
                     event.preventDefault();
                 }
                 break;
@@ -627,12 +649,12 @@ export class WatchComponent implements OnInit, OnDestroy {
 
             this.applyFilters();
 
-            if (this.phone && prevPlayingId) {
+            if (prevPlayingId) {
                 this.currentChannelIndex = this.channels.findIndex(ch => ch.id === prevPlayingId);
                 this.updateActiveProgram();
                 if (this.currentChannelIndex < 0) {
                     clearInterval(this.keepAliveInterval);
-                    void mobilePlayer.control({action:'stop'});
+                    if (this.phone) void mobilePlayer.control({action:'stop'});
                 }
             }
             // If the currently playing channel was disabled (no longer in guide), clear selection
@@ -698,6 +720,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     toggleGuide(): void {
         this.layoutMenuOpen = false;
         this.guideOpen = !this.guideOpen;
+        if (!this.guideOpen && this.guideStart) this.guideNow();
         // While the guide is open, D-pad focus belongs to the guide. Escape
         // closes it and restores the player chrome to the navigable set.
         setTimeout(() => {
@@ -810,6 +833,8 @@ export class WatchComponent implements OnInit, OnDestroy {
         if (this.hiddenChannels.size > 0) {
             channels = channels.filter(ch => !this.hiddenChannels.has(String(ch.id)));
         }
+
+        this.liveChannels = channels;
 
         // Filter categories
         if (this.selectedCategories.size > 0) {

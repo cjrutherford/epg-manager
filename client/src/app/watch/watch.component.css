@@ -5,7 +5,7 @@
 :host {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100dvh;
     max-width: 100vw;
     overflow: hidden;
     box-sizing: border-box;
@@ -183,43 +183,7 @@ video:fullscreen {
     background: #000;
 }
 
-/* ── UI Auto-Hide Transitions ──────────────── */
-.topbar,
-.channel-controls,
-.volume-bar,
-.channel-info-block {
-    transition: opacity var(--motion-standard) var(--ease-smooth),
-                transform var(--motion-standard) var(--ease-smooth),
-                visibility var(--motion-standard);
-}
-
-.topbar.ui-hidden {
-    opacity: 0;
-    transform: translateY(-100%);
-    pointer-events: none;
-    visibility: hidden;
-}
-
-.channel-controls.ui-hidden {
-    opacity: 0;
-    transform: translateX(40px);
-    pointer-events: none;
-    visibility: hidden;
-}
-
-.volume-bar.ui-hidden {
-    opacity: 0;
-    transform: translateX(-40px);
-    pointer-events: none;
-    visibility: hidden;
-}
-
-.channel-info-block.ui-hidden {
-    opacity: 0;
-    transform: translateY(100%);
-    pointer-events: none;
-    visibility: hidden;
-}
+.volume-bar.ui-hidden, .top-row .channel-info-block.ui-hidden { display: none; }
 
 /* ── Top Bar ─────────────────────────────────── */
 .topbar {
@@ -233,24 +197,15 @@ video:fullscreen {
     box-sizing: border-box;
     overflow-x: clip;
     overflow-y: visible;
-    background: linear-gradient(180deg, var(--bg-glass-strong) 0%, var(--bg-glass) 60%, transparent 100%);
+    background: var(--bg-glass-strong);
+    border-bottom: 1px solid var(--border-subtle);
     z-index: 100;
     position: relative;
 }
 
-.topbar::after {
-    content: '';
-    position: absolute;
-    bottom: 0; left: 10%; right: 10%;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(var(--color-primary-rgb),0.3), transparent);
-}
-
 .topbar-left { display: flex; align-items: center; gap: 16px; z-index: 2; min-width: 0; }
-.topbar-center { display: flex; align-items: center; gap: 10px; position: absolute; left: 50%; transform: translateX(-50%); z-index: 1; max-width: 40%; }
 .topbar-right { display: flex; align-items: center; gap: 10px; z-index: 2; min-width: 0; flex-shrink: 0; }
 .topbar-group { display: flex; align-items: center; gap: 6px; }
-.topbar-divider { width: 1px; height: 24px; background: rgba(255,255,255,0.2); margin: 0 4px; }
 
 .theme-picker-container { position: relative; display: inline-flex; }
 
@@ -262,7 +217,6 @@ video:fullscreen {
     color: var(--text-primary);
     letter-spacing: 0.05em; text-transform: uppercase;
 }
-.logo svg { stroke: var(--color-primary); filter: drop-shadow(0 0 6px var(--color-primary-glow)); }
 .logo span {
     background: linear-gradient(135deg, var(--text-primary) 0%, var(--color-primary) 100%);
     -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
@@ -288,21 +242,6 @@ video:fullscreen {
     flex-direction: column;
     position: relative;
 }
-.layout-overlay .top-row {
-    flex: 1;
-    position: relative;
-    min-height: 0;
-}
-/* Channel info card is absolute overlay in overlay mode */
-.layout-overlay .channel-info-block {
-    position: absolute;
-    left: 0; right: 0; bottom: 0;
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 16px 24px;
-    background: linear-gradient(0deg, var(--bg-glass-strong) 0%, rgba(10,8,6,0.7) 60%, transparent 100%);
-    pointer-events: auto;
-    z-index: 20;
-}
 /* Guide is in the normal flow — video resizes, no overlap */
 .layout-overlay .guide-panel {
     flex-shrink: 0;
@@ -313,20 +252,21 @@ video:fullscreen {
 .content-area.layout-side {
     flex-direction: row;
 }
-.layout-side .top-row {
+.layout-overlay .top-row, .layout-side .top-row {
     container-type: inline-size;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     flex: 1;
     min-width: 0;
     position: relative;
 }
-.layout-side .player-area {
+.layout-overlay .player-area, .layout-side .player-area {
     flex: 1;
     min-height: 0;
 }
 /* In side mode, channel card sits below video within the left column */
-.layout-side .channel-info-block {
+.layout-overlay .channel-info-block, .layout-side .channel-info-block {
     flex-shrink: 0;
     gap: 6px;
     padding: 10px 16px;
@@ -383,6 +323,7 @@ video:fullscreen {
 
 /* ── Player ──────────────────────────────────── */
 .player-area {
+    isolation: isolate;
     width: 100%;
     height: 100%;
     position: relative;
@@ -398,62 +339,29 @@ video {
     display: block;
 }
 
-/* ── Channel Controls ────────────────────────── */
-.channel-controls {
-    position: absolute;
-    right: 20px; top: 50%;
-    transform: translateY(-50%);
-    display: flex; flex-direction: column; gap: 8px;
-    z-index: 90;
-}
-.ch-btn {
-    width: 36px; height: 36px; border-radius: 50%;
-    background: var(--bg-glass); backdrop-filter: blur(16px);
-    border: var(--border-glass); color: var(--text-primary);
-    cursor: pointer; display: flex; align-items: center; justify-content: center;
-    transition: all 0.3s var(--ease-smooth);
-}
-.ch-btn:hover {
-    background: rgba(var(--color-primary-rgb),0.15); border-color: var(--color-primary);
-    transform: scale(1.08); box-shadow: 0 0 20px var(--color-primary-glow);
-}
-.ch-btn svg { stroke: var(--color-primary); }
-
-/* ── Volume ──────────────────────────────────── */
+/* Keep playback controls in one row, below the picture. */
+.player-area:has(.volume-bar:not(.ui-hidden)) { padding-bottom: 48px; box-sizing: border-box; }
 .volume-bar {
-    position: absolute; left: 20px; top: 50%;
-    transform: translateY(-50%);
-    width: 36px; background: var(--bg-glass);
-    backdrop-filter: blur(16px); border: var(--border-glass);
-    border-radius: 24px;
-    display: flex; flex-direction: column; align-items: center;
-    padding: 10px 0; z-index: 90; gap: 8px;
+    position: absolute; inset: auto 0 0; height: 48px; z-index: 90;
+    display: flex; align-items: center; justify-content: space-evenly;
+    background: var(--bg-glass-strong); overflow-x: auto;
 }
-.vol-btn {
-    width: 28px; height: 28px; border: none;
-    background: transparent; color: var(--text-secondary);
-    cursor: pointer; display: flex; align-items: center; justify-content: center;
-    border-radius: 50%; transition: all 0.2s;
+.channel-controls { display: flex; }
+.ch-btn, .vol-btn {
+    flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%;
+    background: transparent; color: var(--text-primary); cursor: pointer;
+    display: grid; place-items: center;
 }
-.vol-btn:hover { color: var(--color-primary); background: rgba(var(--color-primary-rgb),0.1); }
-.volume-slider {
-    writing-mode: vertical-lr; direction: rtl;
-    width: 4px; height: 80px;
-    -webkit-appearance: none; appearance: none;
-    background: rgba(var(--color-primary-rgb),0.15); border-radius: 3px; outline: none;
+.pause-mark { width: 13px; height: 16px; border-inline: 4px solid; }
+.vol-btn:hover, .ch-btn:hover { color: var(--color-primary); background: var(--color-primary-dim); }
+.volume-slider { max-width: 22%; accent-color: var(--color-primary); }
+.volume-pct { font: 12px var(--font-mono); color: var(--text-secondary); }
+@container (max-width: 580px) {
+    .volume-slider, .volume-pct { display: none; }
 }
-.volume-slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    width: 12px; height: 12px;
-    background: var(--color-primary); border-radius: 50%;
-    cursor: pointer; box-shadow: 0 0 8px var(--color-primary-glow);
+@container (max-width: 315px) {
+    .channel-controls { display: none; }
 }
-.volume-pct { font-size: var(--font-xs); color: var(--text-muted); font-family: var(--font-mono); }
-
-/* ── OSD ─────────────────────────────────────── */
-
-
-
 
 /* ── Loading & Error ─────────────────────────── */
 .player-loading {
@@ -485,6 +393,7 @@ video {
 
 /* ── Channel Info Block ──────────────────────── */
 .channel-info-block {
+    z-index: 1;
     display: flex; align-items: center; gap: 12px;
     background: linear-gradient(0deg, var(--bg-glass-strong) 0%, rgba(10,8,6,0.8) 70%, transparent 100%);
     min-height: 80px;
@@ -611,54 +520,12 @@ video {
         flex: none;
     }
     .topbar-group { gap: 4px; }
-    .topbar-divider { display: none; }
 
     /* Below 520px the wordmark has to go: four 44px controls, the mark and
        padding already consume the viewport. */
     .logo span { display: none; }
     .logo img { width: 24px; height: 24px; }
 
-
-    .volume-bar { left: 8px; width: 46px; padding: 6px 0; gap: 2px; }
-    /* Phone volume is a hardware control; the vertical slider was wider than
-       its rail and sat partly off-screen. Keep mute and the other controls. */
-    .volume-slider,
-    .volume-pct { display: none; }
-    .channel-controls { right: 8px; gap: 6px; }
-    .vol-btn { width: 44px; height: 44px; }
-    .ch-btn { width: 44px; height: 44px; }
-
-    /* One info surface instead of two stacked at the same coordinates. */
-    .layout-overlay .top-row {
-        display: flex;
-        flex-direction: column;
-    }
-    .layout-overlay .player-area {
-        flex: 1;
-        min-height: 0;
-        height: auto;
-    }
-    .layout-overlay .channel-info-block {
-        position: relative;
-        left: auto;
-        right: auto;
-        bottom: auto;
-        flex: none;
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: "left right" "center center";
-        align-items: center;
-        gap: 6px 8px;
-        padding: 10px 12px;
-        min-height: 0;
-        background: var(--bg-glass-strong);
-        border-top: 1px solid rgba(var(--color-primary-rgb), 0.12);
-    }
-    .layout-overlay .cib-left { grid-area: left; min-width: 0; }
-    .layout-overlay .cib-center { grid-area: center; padding: 0; width: 100%; }
-    .layout-overlay .cib-right { grid-area: right; gap: 6px; }
-    .layout-overlay .cib-logo { width: 34px; height: 34px; }
-    .layout-overlay .cib-channel-name { font-size: var(--font-md); }
 
     /* Guide: one horizontal scroll surface for the timeline and the rows. */
     .guide-header {
@@ -920,13 +787,39 @@ video {
 .layout-side .category-tabs { flex-basis: 100%; }
 .layout-overlay .guide-panel { max-height: 65dvh; }
 @container (max-width: 760px) {
-    .layout-side .channel-info-block {
+    .top-row .channel-info-block {
         display: grid; grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas: "station controls" "program program";
         padding: 8px;
     }
-    .layout-side .cib-left { grid-area: station; min-width: 0; }
-    .layout-side .cib-right { grid-area: controls; gap: 4px; }
-    .layout-side .cib-center { grid-area: program; padding: 0; }
-    .layout-side .cib-logo { width: 32px; height: 32px; }
+    .cib-left { grid-area: station; min-width: 0; }
+    .cib-right { grid-area: controls; gap: 4px; }
+    .cib-center { grid-area: program; padding: 0; }
+    .cib-logo { width: 32px; height: 32px; }
+}
+
+.browse-toggle {
+    display: flex; gap: 8px; align-items: center; justify-content: center;
+    min-width: 44px; height: 44px; padding: 0 14px; border: 0; border-radius: 24px;
+    color: var(--color-primary); background: var(--color-primary-dim); cursor: pointer;
+}
+.browse-toggle[aria-expanded=true] { color: var(--color-primary-text); background: var(--color-primary); }
+.browsing .channel-info-block { background: var(--bg-glass-strong); }
+.web-list { flex: none; max-width: 55vw; }
+@media (orientation: landscape) {
+    .content-area.browsing { flex-direction: row; }
+}
+@media (orientation: portrait) {
+    .web-list { width: 100% !important; max-width: none; height: 50%; }
+
+}
+@media (max-width: 680px) {
+    .browse-toggle { padding: 0; }
+    .browse-toggle span { display: none; }
+    .watch-lang { width: 90px; }
+    .topbar, .topbar-right, .topbar-group { gap: 1px; }
+    .topbar { padding-inline: 4px; }
+}
+@media (max-width: 360px) {
+    .topbar-left { display: none; }
 }

@@ -79,6 +79,7 @@ test.describe('Touch wake', () => {
 
     test('a tap wakes the lower-third controls after idle', async ({ page }) => {
         await page.goto('/watch');
+        await page.getByRole('button', { name: 'Channel list', exact: true }).click();
         await page.waitForTimeout(2200);
         await page.touchscreen.tap(200, 300);
         const lowerThird = page.locator('.channel-info-block');

@@ -86,6 +86,7 @@ test.describe('UX guardrails — desktop', () => {
 
     test('a remote key wakes the hidden lower-third controls', async ({ page }) => {
         await page.goto('/watch');
+        await page.getByRole('button', { name: 'Channel list', exact: true }).click();
         await page.waitForTimeout(2200);
         await page.mouse.move(700, 300);
         const lowerThird = page.locator('.channel-info-block');

@@ -48,6 +48,15 @@
         <ng-container *ngTemplateOutlet="setup"></ng-container>
     }
 
+    <div class="stat-grid overview">
+        <app-stat tone="primary" [value]="stats?.channels?.enabled || 0" label="Enabled channels"
+            [detail]="(stats?.channels?.total || 0) + ' in playlist'"></app-stat>
+        <app-stat tone="success" [value]="stats?.programs?.total || 0" label="Guide programmes"
+            [detail]="(stats?.programs?.channels || 0) + ' channels · ' + (stats?.programs?.enriched || 0) + ' enriched'"></app-stat>
+        <app-stat [tone]="healthTone" [value]="health?.status || 'unknown'" label="System status"
+            [detail]="'Uptime: ' + formatUptime(health?.uptime || 0)"></app-stat>
+    </div>
+
     <section class="guide-console glass-card" aria-labelledby="guide-title">
         <div class="signal-panel">
             <div class="signal-value" [style.--coverage]="(matchPercent || 0) + '%'">
@@ -86,15 +95,6 @@
         </div>
     </section>
 
-    <!-- Stats -->
-    <div class="stat-grid overview">
-        <app-stat tone="primary" [value]="stats?.channels?.enabled || 0" label="Enabled channels"
-            [detail]="(stats?.channels?.total || 0) + ' in playlist'"></app-stat>
-        <app-stat tone="success" [value]="stats?.programs?.total || 0" label="Guide programmes"
-            [detail]="(stats?.programs?.channels || 0) + ' channels · ' + (stats?.programs?.enriched || 0) + ' enriched'"></app-stat>
-        <app-stat [tone]="healthTone" [value]="health?.status || 'unknown'" label="System status"
-            [detail]="'Uptime: ' + formatUptime(health?.uptime || 0)"></app-stat>
-    </div>
     <!-- Schedule Info -->
     @if (jobStatus) {
     <div class="glass-card schedule-card">

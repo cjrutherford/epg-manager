@@ -62,28 +62,27 @@
 /* Sidebar */
 .sidebar {
     width: var(--sidebar-width);
-    background: var(--bg-inset);
-    backdrop-filter: blur(20px);
+    background: var(--bg-glass-strong);
     border-right: 1px solid var(--border-subtle);
     display: flex;
     flex-direction: column;
-    padding: var(--space-3xl) 0;
+    padding: 16px 0;
     flex-shrink: 0;
     z-index: 200;
     transition: transform 0.3s ease;
 }
 
 .sidebar-header {
-    padding: 0 var(--space-3xl) var(--space-3xl);
+    padding: 0 16px 16px;
     border-bottom: 1px solid var(--border-subtle);
 }
 
 .brand-logo {
     display: flex;
     align-items: center;
-    gap: var(--space-lg);
+    gap: 10px;
     font-weight: 700;
-    font-size: var(--font-lg);
+    font-size: 16px;
     color: var(--text-primary);
     text-transform: uppercase;
     font-family: var(--font-heading);
@@ -97,8 +96,7 @@
 }
 
 .brand-logo img {
-    border-radius: var(--radius-sm);
-    filter: drop-shadow(0 0 8px rgba(var(--color-primary-rgb), 0.3));
+    border-radius: 8px;
 }
 
 .sidebar-nav {
@@ -124,7 +122,7 @@
     align-items: center;
     gap: var(--space-lg);
     padding: var(--space-lg) var(--space-xl);
-    border-radius: var(--radius-md);
+    border-radius: 24px;
     color: var(--text-secondary);
     cursor: pointer;
     text-decoration: none;
@@ -143,9 +141,8 @@
 }
 
 .nav-item.active {
-    background: rgba(var(--color-primary-rgb), 0.1);
+    background: var(--color-primary-dim);
     color: var(--color-primary);
-    box-shadow: inset 3px 0 0 var(--color-primary);
     font-weight: 650;
 }
 

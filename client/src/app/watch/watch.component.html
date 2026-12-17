@@ -113,26 +113,22 @@
     </app-phone-watch>
   } @else {
   <!-- Top Bar -->
-  <header class="topbar" [class.ui-hidden]="!userActive && !guideOpen">
+  <header class="topbar">
     <div class="topbar-left">
       <div class="logo">
         <img
           src="/assets/mascot.jpg"
           class="icon"
-          style="width: 24px; height: 24px; border-radius: 4px"
+          style="width: 30px; height: 30px; border-radius: 8px"
           alt="Tuner Daemon"
         />
         <span>Tuner Daemon</span>
       </div>
     </div>
-    <div class="topbar-center"></div>
     <div class="topbar-right">
-      <!-- Playback Actions -->
-      <div class="topbar-group"></div>
-
-      <div class="topbar-divider"></div>
-
-      <!-- Config Actions -->
+      <button class="browse-toggle" [attr.aria-expanded]="channelListOpen && !guideOpen"
+        (click)="toggleChannelList()"
+        aria-label="Channel list"><lucide-icon name="list" class="icon"/><span>Channels</span></button>
       <div class="topbar-group">
         <div class="watch-lang"><app-language-menu></app-language-menu></div>
         <button
@@ -571,6 +567,7 @@
   <!-- ═══ MAIN CONTENT — layout driven by guideLayout + guideOpen ═══ -->
   <div
     class="content-area"
+    [class.browsing]="!guideOpen && channelListOpen && channels.length > 0"
     [class.layout-overlay]="!guideOpen || guideLayout === 'overlay'"
     [class.layout-side]="guideOpen && guideLayout === 'side'"
     [class.layout-guide-only]="guideOpen && guideLayout === 'guide-only'"
@@ -582,7 +579,7 @@
         <video
           #videoPlayer
           crossorigin="anonymous"
-          aria-label="Live TV stream"
+          aria-label="Live TV stream" playsinline (play)="onResumed()" (pause)="paused = true"
           [style.display]="isCasting ? 'none' : 'block'"
         ></video>
 
@@ -632,21 +629,11 @@
           </div>
         }
 
-        <!-- Channel Controls -->
-        <div
-          class="channel-controls"
-          [class.ui-hidden]="!userActive && !guideOpen"
-        >
-          <button class="ch-btn" (click)="channelUp()" title="Channel Up">
-            <lucide-icon name="chevron-up" class="icon"></lucide-icon>
+        <div class="volume-bar" [class.ui-hidden]="!userActive && !guideOpen && !channelListOpen">
+          <button class="vol-btn" (click)="togglePlayback()" [attr.aria-label]="videoPlayer.paused ? 'Play' : 'Pause'">
+            @if (videoPlayer.paused) { <lucide-icon name="play" class="icon"/> }
+            @else { <span class="pause-mark"></span> }
           </button>
-          <button class="ch-btn" (click)="channelDown()" title="Channel Down">
-            <lucide-icon name="chevron-down" class="icon"></lucide-icon>
-          </button>
-        </div>
-
-        <!-- Volume -->
-        <div class="volume-bar" [class.ui-hidden]="!userActive && !guideOpen">
           <button class="vol-btn" (click)="toggleMute()" aria-label="Mute or unmute">
             @if (!muted && volume > 0) {
               <lucide-icon name="volume-2" class="icon"></lucide-icon>
@@ -665,6 +652,10 @@
           />
           <span class="volume-pct">{{ volume * 100 | number: "1.0-0" }}%</span>
 
+          <div class="channel-controls">
+            <button class="ch-btn" (click)="channelUp()" title="Channel Up"><lucide-icon name="chevron-up" class="icon"/></button>
+            <button class="ch-btn" (click)="channelDown()" title="Channel Down"><lucide-icon name="chevron-down" class="icon"/></button>
+          </div>
           <!-- Diagnostics Panel Toggle -->
           <button
             class="diag-toggle-btn vol-btn"
@@ -892,7 +883,7 @@
       @if (currentChannel) {
         <div
           class="channel-info-block glass"
-          [class.ui-hidden]="!userActive && !guideOpen"
+          [class.ui-hidden]="!userActive && !guideOpen && !channelListOpen"
         >
           <div class="cib-left">
             @if (currentChannel.logo) {
@@ -1045,6 +1036,10 @@
         </div>
       }
     </div>
+
+    @if (channels.length && channelListOpen && !guideOpen) {
+      <app-phone-watch class="web-list" [style.width.px]="channelListWidth" [watch]="this"/>
+    }
 
     <!-- ── GUIDE PANEL ── -->
     @if (guideOpen) {
