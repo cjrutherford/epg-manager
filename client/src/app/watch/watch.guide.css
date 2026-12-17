@@ -13,14 +13,14 @@
 
 /* Drag handle */
 .guide-drag-handle {
-    height: 10px; display: flex; align-items: center; justify-content: center;
+    height: 20px; display: flex; align-items: center; justify-content: center;
     cursor: ns-resize; background: transparent; transition: background 0.2s; flex-shrink: 0;
     z-index: 100;
 }
 .guide-drag-handle:hover { background: rgba(var(--color-primary-rgb),0.05); }
 .drag-indicator { width: 40px; height: 3px; background: rgba(var(--color-primary-rgb),0.3); border-radius: 2px; transition: background 0.2s; }
 .guide-drag-handle:hover .drag-indicator { background: var(--color-primary); }
-.guide-drag-handle--side { height: auto; width: 8px; cursor: ew-resize; top: 0; bottom: 0; position: absolute; left: 0; flex-direction: column; z-index: 100; }
+.guide-drag-handle--side { height: auto; width: 20px; cursor: ew-resize; inset: 0 auto 0 0; position: absolute; }
 .guide-drag-handle--side .drag-indicator { width: 3px; height: 40px; }
 
 /* Guide Header */

@@ -89,10 +89,8 @@ function isAlreadyBooked(booked: Booked[], title: string, startMs: number, chann
 /**
  * Pick the episodes a rule should book.
  *
- * Three things are excluded: episodes that have already started (booking those
- * produces a recording that can only fail), episodes already on the schedule,
- * and anything whose times will not parse. Duplicates within the incoming set
- * are collapsed too, so a guide listing the same showing twice books once.
+ * Keep the original start as the booking identity, even when joining live.
+ * The recorder computes the remaining duration from the actual start time.
  */
 export function selectSchedulableEpisodes(
     candidates: EpisodeCandidate[],
@@ -115,9 +113,8 @@ export function selectSchedulableEpisodes(
         const endTimeIso = toIsoTime(candidate.stop);
         if (!startTimeIso || !endTimeIso) continue;
 
-        // Already begun — the DVR cannot record the start of it.
         const startMs = Date.parse(startTimeIso);
-        if (startMs <= now) continue;
+        if (Date.parse(endTimeIso) <= Math.max(startMs, now)) continue;
 
         if (isAlreadyBooked(booked, candidate.title, startMs, candidate.channelId)) continue;
         booked.push({ channelId: candidate.channelId, title: candidate.title.trim().toLowerCase(), startMs });

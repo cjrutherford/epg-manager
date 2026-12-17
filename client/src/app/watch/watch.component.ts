@@ -1,3 +1,4 @@
+import { GuideResizeDirective } from './guide-resize.directive';
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, HostListener, CUSTOM_ELEMENTS_SCHEMA, Inject, PLATFORM_ID, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { ConfirmService } from '../services/confirm.service';
 import { ModalComponent } from '../shared/modal.component';
@@ -11,6 +12,7 @@ import { CastService } from '../services/cast.service';
 import { LucideAngularModule } from 'lucide-angular';
 import { ToastService } from '../services/toast.service';
 import { ClientRecordingService } from '../services/client-recording.service';
+import { recordingChoices, recordingStartsNow } from '../services/dvr-format';
 import { DvrService } from '../services/dvr.service';
 import { ChannelEventsService } from '../services/channel-events.service';
 import { ClientRecording, SystemRecording } from '../services/client-recording.types';
@@ -41,7 +43,7 @@ export interface Channel {
     selector: 'app-watch',
     host: { '[class.phone]': 'phone', '[class.native-pip]': 'nativePip' },
     standalone: true,
-    imports: [PhoneWatchComponent, CommonModule, FormsModule, RouterLink, LucideAngularModule, ModalComponent, ImageFallbackDirective, ThemeMenuComponent, StatusBadgeComponent, LanguageMenuComponent],
+    imports: [GuideResizeDirective, PhoneWatchComponent, CommonModule, FormsModule, RouterLink, LucideAngularModule, ModalComponent, ImageFallbackDirective, ThemeMenuComponent, StatusBadgeComponent, LanguageMenuComponent],
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
     changeDetection: ChangeDetectionStrategy.OnPush,
     templateUrl: './watch.component.html',
@@ -105,13 +107,8 @@ export class WatchComponent implements OnInit, OnDestroy {
     guideHeight = 280;
     guideLayout: 'overlay' | 'side' | 'guide-only' = 'overlay';
 
-    // Drag resize state
-    private isDraggingGuide = false;
-    private dragStartY = 0;
-    private dragStartX = 0;
-    private dragStartHeight = 0;
-    private boundDragMove: any;
-    private boundDragEnd: any;
+    layoutMenuOpen = false;
+    guideWidth = 448;
     private boundOnUserActivity: any;
 
     volume = 0.8;
@@ -429,10 +426,6 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         this.updateGuideHours();
 
-        // Bind drag handlers once
-        this.boundDragMove = this.onGuideDragMove.bind(this);
-        this.boundDragEnd = this.onGuideDragEnd.bind(this);
-
         // React to channel enable/disable from admin (same-tab via service + cross-tab via storage)
         this.channelEventsSub = this.channelEvents.updates.subscribe(() => this.loadGuide());
         this.storageListener = (e: StorageEvent) => {
@@ -492,10 +485,6 @@ export class WatchComponent implements OnInit, OnDestroy {
         clearInterval(this.currentTimeInterval);
         clearInterval(this.diagnosticsInterval);
         if (this.isBrowser) {
-            document.removeEventListener('mousemove', this.boundDragMove);
-            document.removeEventListener('mouseup', this.boundDragEnd);
-            document.removeEventListener('touchmove', this.boundDragMove);
-            document.removeEventListener('touchend', this.boundDragEnd);
             document.removeEventListener('mousemove', this.boundOnUserActivity);
             document.removeEventListener('click', this.boundOnUserActivity);
             if (this.storageListener) window.removeEventListener('storage', this.storageListener);
@@ -707,6 +696,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     toggleGuide(): void {
+        this.layoutMenuOpen = false;
         this.guideOpen = !this.guideOpen;
         // While the guide is open, D-pad focus belongs to the guide. Escape
         // closes it and restores the player chrome to the navigable set.
@@ -1485,10 +1475,12 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.cdr.markForCheck();
     }
 
-    get filteredWatchSchedulePrograms(): any[] {
-        const query = this.watchScheduleSearch.trim().toLowerCase();
-        if (!query) return this.watchSchedulePrograms;
-        return this.watchSchedulePrograms.filter(program => (program.title || '').toLowerCase().includes(query));
+    get recordingPicker() {
+        return recordingChoices(this.watchSchedulePrograms, this.watchScheduleSearch, Date.now());
+    }
+
+    get startsNow(): boolean {
+        return recordingStartsNow(this.watchSchedule, Date.now());
     }
 
     selectWatchScheduleProgram(program: any): void {
@@ -1499,8 +1491,8 @@ export class WatchComponent implements OnInit, OnDestroy {
         const start = this.parseEpgTime(program.start);
         const stop = this.parseEpgTime(program.stop);
         if (start && stop) {
-            this.watchSchedule.startTime = new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-            this.watchSchedule.endTime = new Date(stop.getTime() - stop.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+            this.watchSchedule.startTime = new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+            this.watchSchedule.endTime = new Date(stop.getTime() - stop.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
         }
     }
 
@@ -1716,63 +1708,15 @@ export class WatchComponent implements OnInit, OnDestroy {
         return this.visibleOtherChannels;
     }
 
-    // ── Guide Drag Resize ───────────────────────
-    onGuideDragStart(event: MouseEvent | TouchEvent): void {
-        if (!this.isBrowser) return;
-        event.preventDefault();
-        this.isDraggingGuide = true;
-        this.dragStartY = 'touches' in event ? event.touches[0].clientY : event.clientY;
-        this.dragStartX = 'touches' in event ? event.touches[0].clientX : event.clientX;
-        this.dragStartHeight = this.guideHeight;
-        document.addEventListener('mousemove', this.boundDragMove);
-        document.addEventListener('mouseup', this.boundDragEnd);
-        document.addEventListener('touchmove', this.boundDragMove);
-        document.addEventListener('touchend', this.boundDragEnd);
-    }
-
-    private onGuideDragMove(event: MouseEvent | TouchEvent): void {
-        if (!this.isDraggingGuide || !this.isBrowser) return;
-        const clientY = 'touches' in event ? (event as TouchEvent).touches[0].clientY : (event as MouseEvent).clientY;
-        const clientX = 'touches' in event ? (event as TouchEvent).touches[0].clientX : (event as MouseEvent).clientX;
-
-        if (this.guideLayout === 'guide-only') {
-            const deltaY = clientY - this.dragStartY;
-            if (deltaY > 30) {
-                this.guideLayout = 'overlay';
-                this.guideHeight = window.innerHeight * 0.5 - 20;
-                this.isDraggingGuide = false; // prevent jitter
-            }
-        } else if (this.guideLayout === 'side') {
-            const deltaX = this.dragStartX - clientX; // dragging left = increase width
-            const startWidth = this.dragStartHeight * 1.6;
-            const maxSideWidth = window.innerWidth * 0.5; // max 50% of viewport
-            const newWidth = Math.max(200, Math.min(maxSideWidth, startWidth + deltaX));
-            // If at max width, auto-transition to guide-only layout
-            if (newWidth >= maxSideWidth) {
-                this.guideLayout = 'guide-only';
-            }
-            this.guideHeight = newWidth / 1.6;
+    resizeGuide(size: number) {
+        if (this.guideLayout === 'side') {
+            this.guideWidth = Math.min(innerWidth * 0.55, Math.max(300, size));
         } else {
-            const delta = this.dragStartY - clientY; // dragging up = increase height
-            const maxOverlayHeight = window.innerHeight * 0.5; // max 50% of viewport
-            const newHeight = Math.max(200, Math.min(maxOverlayHeight, this.dragStartHeight + delta));
-            // If at max height, auto-transition to guide-only layout
-            if (newHeight >= maxOverlayHeight) {
-                this.guideLayout = 'guide-only';
-            }
-            this.guideHeight = newHeight;
+            this.guideLayout = 'overlay';
+            this.guideHeight = Math.min(innerHeight * 0.65, Math.max(200, size));
         }
         this.cdr.detectChanges();
-    }
-
-    private onGuideDragEnd(): void {
-        this.isDraggingGuide = false;
-        if (this.isBrowser) {
-            document.removeEventListener('mousemove', this.boundDragMove);
-            document.removeEventListener('mouseup', this.boundDragEnd);
-            document.removeEventListener('touchmove', this.boundDragMove);
-            document.removeEventListener('touchend', this.boundDragEnd);
-        }
+        this.updateVirtualScroll();
     }
 
     // ── UI Idle Auto-Hide ───────────────────────
@@ -1935,6 +1879,7 @@ export class WatchComponent implements OnInit, OnDestroy {
 
     @HostListener('document:click', ['$event'])
     onDocumentClick(event: MouseEvent) {
+        this.layoutMenuOpen = false;
         if (this.contextMenu.visible) {
             this.contextMenu.visible = false;
             this.cdr.markForCheck();

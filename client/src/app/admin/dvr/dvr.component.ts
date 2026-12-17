@@ -9,6 +9,7 @@ import { ApiService, SeriesRule } from '../../services/api.service';
 import { ToastService } from '../../services/toast.service';
 import { ClientRecordingService } from '../../services/client-recording.service';
 import { ClientRecording } from '../../services/client-recording.types';
+import { recordingChoices, recordingStartsNow } from '../../services/dvr-format';
 import { DvrService } from '../../services/dvr.service';
 import { ImageFallbackDirective } from '../../shared/image-fallback.directive';
 import { StatusBadgeComponent } from '../../shared/status-badge.component';
@@ -68,6 +69,7 @@ export class DvrComponent implements OnInit, OnDestroy {
         padding_end_seconds: 120
     };
 
+    private pickerClock?: ReturnType<typeof setInterval>;
     private localRecordingsSub: Subscription | null = null;
 
     constructor(
@@ -80,6 +82,9 @@ export class DvrComponent implements OnInit, OnDestroy {
     ) { }
 
     ngOnInit(): void {
+        this.pickerClock = setInterval(() => {
+            if (this.showScheduleModal) this.cdr.markForCheck();
+        }, 10000);
         this.localRecordingsSub = this.clientRecordings.recordings$.subscribe(recordings => {
             this.localRecordings = recordings;
             this.cdr.markForCheck();
@@ -88,6 +93,7 @@ export class DvrComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        clearInterval(this.pickerClock);
         if (this.localRecordingsSub) {
             this.localRecordingsSub.unsubscribe();
             this.localRecordingsSub = null;
@@ -211,12 +217,12 @@ export class DvrComponent implements OnInit, OnDestroy {
         }
     }
 
-    get filteredPrograms(): any[] {
-        if (!this.programSearchQuery) {
-            return this.selectedChannelPrograms;
-        }
-        const query = this.programSearchQuery.toLowerCase();
-        return this.selectedChannelPrograms.filter(p => (p.title || '').toLowerCase().includes(query));
+    get recordingPicker() {
+        return recordingChoices(this.selectedChannelPrograms, this.programSearchQuery, Date.now());
+    }
+
+    get startsNow(): boolean {
+        return recordingStartsNow(this.newRec, Date.now());
     }
 
     selectProgramFromGuide(prog: any): void {
@@ -241,8 +247,8 @@ export class DvrComponent implements OnInit, OnDestroy {
             const stop = this.parseEpgTime(this.selectedProgram.stop);
             if (start && stop) {
                 // Format for datetime-local input
-                this.newRec.startTime = new Date(start.getTime() - (start.getTimezoneOffset() * 60000)).toISOString().slice(0,16);
-                this.newRec.endTime = new Date(stop.getTime() - (stop.getTimezoneOffset() * 60000)).toISOString().slice(0,16);
+                this.newRec.startTime = new Date(start.getTime() - (start.getTimezoneOffset() * 60000)).toISOString().slice(0,19);
+                this.newRec.endTime = new Date(stop.getTime() - (stop.getTimezoneOffset() * 60000)).toISOString().slice(0,19);
             }
         }
     }

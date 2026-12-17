@@ -85,11 +85,16 @@ export function app(): express.Express {
 
   // Serve static files from /browser
   server.get('*.*', express.static(browserDistFolder, {
-    maxAge: '1y'
+    maxAge: '1y',
+    setHeaders: (res, file) => {
+      if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+    }
   }));
 
   // All regular routes use the Angular engine
   server.get('*', (req, res, next) => {
+    // Revalidate the application shell so a new release picks up its hashed bundles.
+    res.setHeader('Cache-Control', 'no-cache');
     delete req.headers['x-forwarded-port'];
     delete req.headers['x-forwarded-server'];
     delete req.headers['x-forwarded-ssl'];

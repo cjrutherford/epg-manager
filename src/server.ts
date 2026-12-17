@@ -27,6 +27,7 @@ import {
 import { eventBus, emitLog, emitProgress, emitProgressComplete } from './events';
 import { startRecordingScheduler, stopRecordingScheduler, drainRecordings, cancelRecording as cancelRec, getRecordingFilePath, checkScheduledRecordings, startRecording, stopRecording, safeRecordingPath, getFreeSpaceBytes, getVolumeUsage, getRetentionPolicy, getRecordingPadding, autoScheduleSeriesRules } from './recorder';
 import { RETENTION_MODES, formatBytes, meetsFreeSpaceFloor } from './services/recording-storage';
+import { toIsoTime } from './services/series-rules';
 import { classifySchedule, parseWindow } from './services/dvr-lifecycle';
 import { StreamManager, setMaxActiveStreams } from './services/stream';
 import * as fs from 'fs';
@@ -2321,8 +2322,8 @@ app.post('/api/dvr', requireAuth, async (req: any, res: any) => {
             channel_id,
             channel_name,
             program_title,
-            start_time,
-            end_time,
+            start_time: requestedStart,
+            end_time: requestedEnd,
             stream_url,
             thumbnail,
             sub_title,
@@ -2353,6 +2354,14 @@ app.post('/api/dvr', requireAuth, async (req: any, res: any) => {
         }
         if (chanCheck.rows[0].enabled === 0) {
             return res.status(400).json({ error: 'Cannot schedule recording on a disabled channel' });
+        }
+
+        const start_time = toIsoTime(requestedStart);
+        const end_time = toIsoTime(requestedEnd);
+        const window = parseWindow(start_time, end_time);
+        if (!window) return res.status(400).json({ error: 'Invalid recording times' });
+        if (window.endMs <= Date.now()) {
+            return res.status(400).json({ error: 'That programme has already finished' });
         }
 
         // Tell the user now, rather than letting the recording fail at start time
@@ -2399,11 +2408,11 @@ app.post('/api/dvr', requireAuth, async (req: any, res: any) => {
         if (!record_series && !results[0].rowsAffected) {
             return res.status(409).json({ error: 'A recording for this program is already scheduled' });
         }
+        // Start the selected airing before expanding a potentially large series.
+        // This also lets the first refresh see recording instead of scheduled.
+        await checkScheduledRecordings();
         const seriesEpisodesScheduled = record_series
             ? await autoScheduleSeriesRules(Number(results[1].rows[0].id)) : 0;
-
-        // Check if we need to start it immediately (scheduler checks every 30s)
-        checkScheduledRecordings();
 
         res.json({ success: true, seriesEpisodesScheduled });
     } catch (e: any) {
@@ -2558,7 +2567,7 @@ app.post('/api/dvr/:id/retry', requireAuth, async (req: any, res: any) => {
             sql: "UPDATE scheduled_recordings SET status = 'scheduled', error_message = NULL WHERE id = ?",
             args: [id],
         });
-        checkScheduledRecordings();
+        await checkScheduledRecordings();
 
         res.json({ success: true });
     } catch (e: any) {

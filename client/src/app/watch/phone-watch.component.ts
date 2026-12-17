@@ -1,3 +1,4 @@
+import { GuideResizeDirective } from './guide-resize.directive';
 import { Component, Input, ViewChild, ElementRef, HostListener, ChangeDetectorRef, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
@@ -11,7 +12,7 @@ import { mobilePlayer } from './mobile-player';
     selector: 'app-phone-watch',
     standalone: true,
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
-    imports: [LucideAngularModule, RouterLink, ImageFallbackDirective, LanguageMenuComponent, ThemeMenuComponent],
+    imports: [GuideResizeDirective, LucideAngularModule, RouterLink, ImageFallbackDirective, LanguageMenuComponent, ThemeMenuComponent],
     templateUrl: './phone-watch.component.html',
     styleUrl: './phone-watch.component.css'
 })
@@ -31,6 +32,18 @@ export class PhoneWatchComponent {
     category = '';
     searching = false;
     schedule = false;
+    guideHidden = false;
+    guidePercent = 42;
+
+    resizeGuide(width: number) {
+        const available = this.screen.nativeElement.closest('main')!.clientWidth;
+        this.guidePercent = Math.max(0, Math.min(60, 100 * width / available));
+    }
+
+    toggleSchedule() {
+        this.guideHidden = false;
+        this.schedule = !this.schedule;
+    }
     groups: string[] = [];
     results: Channel[] = [];
     limit = 32;
@@ -100,6 +113,7 @@ export class PhoneWatchComponent {
         return (c.group_title || '').split(';').map(t => t.trim()).filter(Boolean);
     }
     setTab(tab: 'live' | 'favorites' | 'more') {
+        this.guideHidden = false;
         this.tab = tab;
         this.watch.themePickerOpen = false;
         this.query = this.category = '';
@@ -108,6 +122,7 @@ export class PhoneWatchComponent {
     }
     find() {
         if (this.tab === 'more') this.setTab('live');
+        this.guideHidden = false;
         this.searching = true;
         this.schedule = false;
         requestAnimationFrame(() => this.search?.nativeElement.focus());

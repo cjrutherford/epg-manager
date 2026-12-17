@@ -461,7 +461,7 @@ async function runRecordingSession(
     // Spawn ffmpeg with native reconnect switches for HLS/HTTP robustness
     const ffmpeg = spawn('ffmpeg', [
         '-y',
-        '-http_persistent', '0',
+        ...(/\.m3u8(?:[?#]|$)/i.test(source.url) ? ['-http_persistent', '0'] : []),
         '-reconnect', '1',
         '-reconnect_at_eof', '0',
         '-reconnect_streamed', '1',
@@ -577,14 +577,23 @@ async function runRecordingSession(
  * Start recording a stream to a file
  */
 export async function startRecording(recordingId: number): Promise<void> {
-    await db.execute({
-        sql: "UPDATE scheduled_recordings SET status = 'recording' WHERE id = ?",
+    // The timer, a series pass and a user request can all see the same due row.
+    const claim = await db.execute({
+        sql: "UPDATE scheduled_recordings SET status = 'recording' WHERE id = ? AND status = 'scheduled'",
         args: [recordingId],
     });
+    if (!claim.rowsAffected) return;
 
-    runRecordingSession(recordingId, 1, []).catch(err => {
-        console.error(`[RECORDER] Failed starting session loop for ${recordingId}:`, err);
-    });
+    try {
+        // Resolves once the process is launched, not when the recording ends.
+        await runRecordingSession(recordingId, 1, []);
+    } catch (err) {
+        await db.execute({
+            sql: "UPDATE scheduled_recordings SET status = 'failed', error_message = ? WHERE id = ? AND status = 'recording'",
+            args: ['Could not start the recorder', recordingId],
+        });
+        throw err;
+    }
 }
 
 /**
@@ -697,7 +706,7 @@ export async function checkScheduledRecordings(): Promise<void> {
             // produce "failed: Output file not found".
             console.warn(`[RECORDER] Recording ${id} ("${row.program_title}") missed — ${verdict.reason}`);
             await db.execute({
-                sql: "UPDATE scheduled_recordings SET status = 'missed', error_message = ? WHERE id = ?",
+                sql: "UPDATE scheduled_recordings SET status = 'missed', error_message = ? WHERE id = ? AND status = 'scheduled'",
                 args: [verdict.reason, id],
             });
             continue;
@@ -858,7 +867,7 @@ export async function autoScheduleSeriesRules(ruleId?: number): Promise<number> 
 
         if (scheduledCount > 0) {
             console.log(`[RECORDER] Series pass scheduled ${scheduledCount} new episode(s).`);
-            checkScheduledRecordings();
+            await checkScheduledRecordings();
         }
         return scheduledCount;
     } catch (e: any) {

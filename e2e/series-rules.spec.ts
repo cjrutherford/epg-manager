@@ -27,13 +27,16 @@ test.describe('Series rules', () => {
         await modal.locator('select').first().selectOption({ label: `100. ${FIXTURE.firstChannelName}` });
         // The programme entries are unclassed buttons (S22 made them buttons for
         // keyboard access), so they are found by role and text.
-        const programme = modal.getByRole('button').filter({ hasText: FIXTURE.seriesTitle }).first();
-        await expect(programme).toBeVisible();
+        const programme = modal.getByRole('button', { name: /On now/ });
+        await expect(programme).toContainText(FIXTURE.seriesTitle);
+        await expect(modal.getByRole('button', { name: /Programme 0\b/ })).toHaveCount(0);
+        await modal.getByRole('button', { name: /Programme 2\b/ }).click();
+        await expect(modal.getByRole('button', { name: 'Schedule', exact: true })).toBeVisible();
         await programme.click();
 
         await modal.getByRole('checkbox', { name: 'Record entire series' }).check();
         await expect(modal.getByLabel('Series channels')).toHaveValue('channel');
-        await modal.getByRole('button', { name: 'Schedule' }).click();
+        await modal.getByRole('button', { name: 'Record now' }).click();
 
         // The toast names how many further episodes were found — the whole
         // point of the pass, which used to have no caller at all.
@@ -81,10 +84,10 @@ test.describe('Series rules', () => {
         await page.getByRole('button', { name: '+ Schedule recording' }).click();
         const modal = page.locator('.modal-content').filter({ hasText: 'Schedule a recording' });
         await modal.locator('select').first().selectOption('aaa.test');
-        await modal.getByRole('button').filter({ hasText: FIXTURE.seriesTitle }).last().click();
+        await modal.getByRole('button', { name: /On now/ }).click();
         await modal.getByRole('checkbox', { name: 'Record entire series' }).check();
         await modal.getByLabel('Series channels').selectOption('guide');
-        await modal.getByRole('button', { name: 'Schedule', exact: true }).click();
+        await modal.getByRole('button', { name: 'Record now', exact: true }).click();
         await expect(modal).toBeHidden();
         await page.getByRole('button', { name: /Series recordings/ }).click();
         await expect(page.locator('.series-rule').filter({ hasText: FIXTURE.seriesTitle })).toContainText('All enabled channels');
@@ -99,9 +102,12 @@ test.describe('Series rules', () => {
         expect(await pass.json()).toMatchObject({ scheduled: 0 });
         const rules = await (await request.get('/api/dvr/series-rules', { headers })).json();
         const rule = rules.find((r: any) => r.scope === 'guide' && r.series_title === FIXTURE.seriesTitle);
-        expect(rule.upcoming_count).toBe(rows.length - before.length);
+        const upcoming = rows.filter((r: any) => r.series_rule_id === rule.id && r.status === 'scheduled');
+        expect(upcoming.length).toBeGreaterThan(0);
+        expect(rule.upcoming_count).toBe(upcoming.length);
         const stopped = await request.delete('/api/dvr/series-rules/' + rule.id + '?cancelUpcoming=1', { headers });
         expect(await stopped.json()).toMatchObject({ cancelled: rule.upcoming_count });
-        expect((await recordings()).map((r: any) => r.id)).toEqual(before.map((r: any) => r.id));
+        const retained = rows.filter((r: any) => !upcoming.includes(r));
+        expect((await recordings()).map((r: any) => r.id)).toEqual(retained.map((r: any) => r.id));
     });
 });

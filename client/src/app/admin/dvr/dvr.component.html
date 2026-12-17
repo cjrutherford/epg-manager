@@ -308,8 +308,18 @@
                     <label for="rec-program-search">Program Guide Search</label>
                     <div style="background: rgba(var(--color-primary-rgb),0.02); border: 1px solid rgba(var(--color-primary-rgb),0.12); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 10px;">
                         <input id="rec-program-search" type="text" class="themed-input w-full" [(ngModel)]="programSearchQuery" placeholder="Search programs by title...">
+                        @let picker = recordingPicker;
+                        @if (picker.live; as live) {
+                            <button type="button" class="btn" [class.btn-primary]="selectedProgram === live"
+                                [class.btn-secondary]="selectedProgram !== live" [attr.aria-pressed]="selectedProgram === live"
+                                (click)="selectProgramFromGuide(live)">
+                                On now · {{ live.title }} · Ends {{ parseEpgTime(live.stop) | date:'shortTime' }}
+                            </button>
+                        }
+                        @if (picker.upcoming.length) {
+                        <small>Upcoming</small>
                         <div style="max-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 4px;">
-                            @for (prog of filteredPrograms; track prog.start) {
+                            @for (prog of picker.upcoming; track prog.start) {
                             <button type="button" (click)="selectProgramFromGuide(prog)"
                                  [attr.aria-pressed]="selectedProgram === prog"
                                  [style.width]="'100%'" [style.text-align]="'left'" [style.font]="'inherit'" [style.color]="'inherit'"
@@ -328,6 +338,9 @@
                             </button>
                             }
                         </div>
+                        } @else if (!picker.live) {
+                            <small>No current or upcoming programs found.</small>
+                        }
                     </div>
                 </div>
                 @if (selectedProgram?.title) {
@@ -355,16 +368,16 @@
                 </div>
                 <div class="form-group">
                     <label for="rec-start">Start Time</label>
-                    <input id="rec-start" [disabled]="recordSeries" type="datetime-local" class="themed-input w-full" [(ngModel)]="newRec.startTime">
+                    <input id="rec-start" [disabled]="recordSeries" type="datetime-local" step="1" class="themed-input w-full" [(ngModel)]="newRec.startTime">
                 </div>
                 <div class="form-group">
                     <label for="rec-end">End Time</label>
-                    <input id="rec-end" [disabled]="recordSeries" type="datetime-local" class="themed-input w-full" [(ngModel)]="newRec.endTime">
+                    <input id="rec-end" [disabled]="recordSeries" type="datetime-local" step="1" class="themed-input w-full" [(ngModel)]="newRec.endTime">
                 </div>
             </div>
             <div class="modal-actions">
                 <button class="btn btn-secondary" (click)="showScheduleModal = false">Cancel</button>
-                <button class="btn btn-primary" (click)="submitSchedule()">Schedule</button>
+                <button class="btn btn-primary" (click)="submitSchedule()">{{ startsNow ? 'Record now' : 'Schedule' }}</button>
             </div>
     </app-modal>
     }

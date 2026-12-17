@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.9.1
+
+### Fixed
+
+- On Android tablets in landscape, tap **Guide** to hide or restore the channel list. Drag its divider to resize the video. The guide shows the current program and airtime when listings are available.
+- On the web, tap the layout button to choose **Side-by-Side**. Dragging the guide resizes the video without switching layouts. The app checks for a new version of the page on reload.
+- **Record now** captures the rest of an airing already in progress. Completed programs no longer appear in the recording picker. Series rules also include shows already underway.
+
 ## 0.9.0
 
 ### Added

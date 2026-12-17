@@ -4,6 +4,8 @@ import {
     formatBytes,
     isSeriesCandidate,
     parseEpgTime,
+    recordingChoices,
+    recordingStartsNow,
     schedulability,
     statusClass,
     statusLabel
@@ -187,5 +189,30 @@ describe('describeDestination', () => {
     it('tells the user which recorder they got', () => {
         expect(describeDestination('server')).toBe('on the server');
         expect(describeDestination('browser')).toMatch(/browser/);
+    });
+});
+
+describe('recording picker', () => {
+    const listing = (title: string, start: number, stop: number) => ({
+        title, start: new Date(NOW + start).toISOString(), stop: new Date(NOW + stop).toISOString()
+    });
+
+    it('separates the live action and removes finished, malformed and placeholder listings', () => {
+        const live = listing('Live news', -10000, 10000);
+        const next = listing('Next', 10000, 20000);
+        const rows = [listing('Ended', -10000, 0), live, next, { ...next, stop: 'invalid' },
+            listing('Reversed', 30000, 20000), { ...next, isPlaceholder: true }];
+        expect(recordingChoices(rows, '', NOW)).toEqual({ live, upcoming: [next] });
+        expect(recordingChoices(rows, ' NeWs ', NOW)).toEqual({ live, upcoming: [] });
+        expect(recordingChoices(rows, 'next', NOW)).toEqual({ live: null, upcoming: [next] });
+        expect(recordingChoices(rows, '', NOW + 10000)).toEqual({ live: next, upcoming: [] });
+        expect(recordingChoices(rows, '', NOW + 20000)).toEqual({ live: null, upcoming: [] });
+    });
+
+    it('shows Record now only between the start and stop boundaries', () => {
+        const form = { startTime: new Date(NOW).toISOString(), endTime: new Date(NOW + 10000).toISOString() };
+        expect(recordingStartsNow(form, NOW - 1)).toBe(false);
+        expect(recordingStartsNow(form, NOW)).toBe(true);
+        expect(recordingStartsNow(form, NOW + 10000)).toBe(false);
     });
 });

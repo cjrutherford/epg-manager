@@ -137,11 +137,38 @@ export function schedulability(
     const start = parseEpgTime(programme.start);
     const stop = parseEpgTime(programme.stop);
 
-    if (!start || !stop) {
+    if (!start || !stop || start >= stop) {
         return { ok: false, reason: 'That programme has no usable start and end time' };
     }
     if (stop.getTime() <= now) {
         return { ok: false, reason: 'That programme has already finished' };
     }
     return { ok: true, start, stop };
+}
+
+/** Keep the live action separate from the list of future start times. */
+export function recordingChoices<T extends ProgrammeLike & { isPlaceholder?: boolean }>(
+    programmes: T[], search: string, now: number
+): { live: T | null; upcoming: T[] } {
+    const query = search.trim().toLowerCase();
+    let live: T | null = null;
+    let latestStart = -Infinity;
+    const upcoming: T[] = [];
+    for (const programme of programmes) {
+        if (programme.isPlaceholder || !programme.title?.trim() ||
+            !programme.title.toLowerCase().includes(query)) continue;
+        const window = schedulability(programme, now);
+        if (!window.ok) continue;
+        const start = window.start.getTime();
+        if (start > now) upcoming.push(programme);
+        else if (start > latestStart) {
+            live = programme;
+            latestStart = start;
+        }
+    }
+    return { live, upcoming };
+}
+
+export function recordingStartsNow(form: { startTime: string; endTime: string }, now: number): boolean {
+    return Date.parse(form.startTime) <= now && now < Date.parse(form.endTime);
 }

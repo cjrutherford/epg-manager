@@ -90,8 +90,13 @@ describe('classifySchedule', () => {
         expect(days.reason).toMatch(/day\(s\)/);
     });
 
-    it('treats a sliver of remaining time as missed', () => {
-        const endsIn = (MIN_RECORDING_SECONDS - 1) * 1000;
+    it('starts with less than ten seconds remaining', () => {
+        expect(classifySchedule({ startMs: NOW - 60000, endMs: NOW + 4200 }, NOW, NO_PADDING))
+            .toMatchObject({ action: 'start', durationSeconds: 5 });
+    });
+
+    it('marks a window missed exactly when it ends', () => {
+        const endsIn = 0;
         const result = classifySchedule(
             { startMs: NOW - 3600_000, endMs: NOW + endsIn },
             NOW,

@@ -50,7 +50,16 @@ describe('selectSchedulableEpisodes', () => {
     expect(chosen[0].endTimeIso).toBe('2026-08-14T21:00:00.000Z');
   });
 
-  it('skips episodes that have already started', () => {
+  it('joins live episodes without changing their booking identity on later passes', () => {
+    const live = episode({ start: '20260814114500 +0000', stop: '20260814121500 +0000' });
+    const [chosen] = selectSchedulableEpisodes([live], [], NOW);
+    expect(chosen.startTimeIso).toBe('2026-08-14T11:45:00.000Z');
+    expect(chosen.endTimeIso).toBe('2026-08-14T12:15:00.000Z');
+    expect(selectSchedulableEpisodes([live], [{programTitle: chosen.title, startTimeIso: chosen.startTimeIso}], NOW + 600000)).toEqual([]);
+    expect(selectSchedulableEpisodes([live], [], Date.parse(chosen.endTimeIso))).toEqual([]);
+  });
+
+  it('skips episodes that have finished', () => {
     const chosen = selectSchedulableEpisodes([
       episode({ start: '20260814080000 +0000', stop: '20260814090000 +0000' })
     ], [], NOW);

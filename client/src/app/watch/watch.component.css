@@ -314,6 +314,7 @@ video:fullscreen {
     flex-direction: row;
 }
 .layout-side .top-row {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -327,35 +328,18 @@ video:fullscreen {
 /* In side mode, channel card sits below video within the left column */
 .layout-side .channel-info-block {
     flex-shrink: 0;
-    display: flex; align-items: center; justify-content: space-between;
+    gap: 6px;
     padding: 10px 16px;
     background: var(--bg-glass);
     border-top: 1px solid rgba(var(--color-primary-rgb),0.1);
 }
 .layout-side .guide-panel {
+    position: relative;
     flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    border-left: 1px solid rgba(var(--color-primary-rgb),0.15);
-    overflow: hidden;
-    max-width: 50vw;
-    /* width controlled by inline style */
+    max-width: 55vw;
+    padding-left: 20px;
+    box-sizing: border-box;
 }
-/* Drag handle becomes a vertical left edge in side mode */
-.layout-side .guide-drag-handle {
-    position: absolute;
-    left: 0; top: 0; bottom: 0;
-    width: 8px;
-    cursor: ew-resize;
-    background: transparent;
-    display: flex; align-items: center; justify-content: center;
-    z-index: 100;
-}
-.layout-side .drag-indicator {
-    width: 4px; height: 40px;
-    background: rgba(var(--color-primary-rgb),0.3); border-radius: 2px;
-}
-.layout-side .guide-panel { position: relative; }
 
 /* ── GUIDE-ONLY mode: video top-left, card top-right, guide bottom ── */
 .content-area.layout-guide-only {
@@ -677,10 +661,6 @@ video {
     .layout-overlay .cib-channel-name { font-size: var(--font-md); }
 
     /* Guide: one horizontal scroll surface for the timeline and the rows. */
-    .layout-overlay .guide-panel {
-        height: 55vh !important;
-        max-height: 55vh;
-    }
     .guide-header {
         flex-wrap: wrap;
         gap: 6px;
@@ -716,11 +696,11 @@ video {
     .guide-channel-name { font-size: var(--font-sm); }
     .fav-star { width: 44px; height: 44px; }
     .prog-title { font-size: var(--font-xs); }
-    .guide-program .prog-time { display: none; }
+    .guide-program .prog-time { font-size: 10px; }
 
     .layout-guide-only .top-row { height: 30%; min-height: 140px; }
     .layout-guide-only .channel-info-block { width: 200px; }
-    .layout-side .guide-panel { width: 280px !important; }
+
 }
 
 /* ===========================================
@@ -742,7 +722,7 @@ video {
     animation: fadeInDropdown 0.25s var(--ease-smooth);
 }
 
-.layout-picker-container:hover .layout-picker-dropdown {
+.layout-picker-dropdown.open {
     display: block;
 }
 
@@ -792,15 +772,6 @@ video {
 .layout-active-check {
     color: var(--color-primary);
     font-weight: bold;
-}
-
-.layout-picker-dropdown::after {
-    content: '';
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    height: 16px;
 }
 
 /* Daylight keeps Watch on a black video stage. The info bar fades into that
@@ -938,3 +909,24 @@ video {
     background: var(--bg-deep);
 }
 :host(.native-pip) { visibility: hidden; }
+
+.layout-side .guide-grid { --station-width: clamp(112px, 12vw, 164px); }
+.layout-side .guide-title, .layout-side .hide-btn { display: none; }
+.layout-side .guide-header { justify-content: center; padding: 6px; }
+.layout-side .guide-time-nav { min-width: 0; gap: 4px; }
+.layout-side .guide-time-label { min-width: 0; font-size: 12px; }
+.layout-side .guide-controls-row { flex-wrap: wrap; padding: 6px; }
+.layout-side .guide-search { width: 100%; }
+.layout-side .category-tabs { flex-basis: 100%; }
+.layout-overlay .guide-panel { max-height: 65dvh; }
+@container (max-width: 760px) {
+    .layout-side .channel-info-block {
+        display: grid; grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas: "station controls" "program program";
+        padding: 8px;
+    }
+    .layout-side .cib-left { grid-area: station; min-width: 0; }
+    .layout-side .cib-right { grid-area: controls; gap: 4px; }
+    .layout-side .cib-center { grid-area: program; padding: 0; }
+    .layout-side .cib-logo { width: 32px; height: 32px; }
+}

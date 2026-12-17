@@ -61,9 +61,14 @@ export class ClientRecordingService implements OnDestroy {
             completedAt: null,
         };
 
-        await this.putRecording(recording);
+        // Publish a live booking as recording immediately, without a queued
+        // round trip through IndexedDB or a race with the scheduler interval.
+        if (Date.parse(recording.startTime) <= Date.now()) {
+            await this.startRecording(recording);
+        } else {
+            await this.putRecording(recording);
+        }
         await this.refresh();
-        void this.startDueRecordings();
         return recording;
     }
 

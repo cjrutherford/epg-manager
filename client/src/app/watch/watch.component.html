@@ -444,9 +444,21 @@
                 [(ngModel)]="watchScheduleSearch"
                 placeholder="Search programs..."
               />
+              @let picker = recordingPicker;
+              @if (picker.live; as live) {
+                <button type="button" class="schedule-program-row"
+                  [class.selected]="watchScheduleSelectedProgram === live"
+                  [attr.aria-pressed]="watchScheduleSelectedProgram === live"
+                  (click)="selectWatchScheduleProgram(live)">
+                  <strong>On now · {{ live.title }}</strong>
+                  <small>Ends {{ parseEpgTime(live.stop) | date:'shortTime' }}</small>
+                </button>
+              }
+              @if (picker.upcoming.length) {
+              <small>Upcoming</small>
               <div class="schedule-program-list">
                 @for (
-                  program of filteredWatchSchedulePrograms;
+                  program of picker.upcoming;
                   track program.start
                 ) {
                   <button
@@ -466,6 +478,9 @@
                   </button>
                 }
               </div>
+              } @else if (!picker.live) {
+                <small>No current or upcoming programs found.</small>
+              }
             </div>
             @if (serverRecorder && watchScheduleSelectedProgram?.title) {
               <label class="schedule-checkbox">
@@ -499,7 +514,7 @@
             <div class="form-group">
               <label>Start Time</label>
               <input
-                type="datetime-local"
+                type="datetime-local" step="1"
                 class="themed-input"
                 [disabled]="watchScheduleRecordSeries" [(ngModel)]="watchSchedule.startTime"
               />
@@ -507,7 +522,7 @@
             <div class="form-group">
               <label>End Time</label>
               <input
-                type="datetime-local"
+                type="datetime-local" step="1"
                 class="themed-input"
                 [disabled]="watchScheduleRecordSeries" [(ngModel)]="watchSchedule.endTime"
               />
@@ -521,7 +536,7 @@
               Cancel
             </button>
             <button class="btn btn-primary" (click)="submitWatchSchedule()">
-              Schedule
+              {{ startsNow ? 'Record now' : 'Schedule' }}
             </button>
           </div>
         </div>
@@ -971,6 +986,8 @@
                   class="icon-btn layout-btn"
                   [class.active]="guideOpen"
                   title="Change Guide Layout"
+                  [attr.aria-expanded]="layoutMenuOpen"
+                  (click)="$event.stopPropagation(); layoutMenuOpen = !layoutMenuOpen"
                 >
                   <lucide-icon
                     [name]="guideLayoutIcon"
@@ -978,7 +995,7 @@
                     stroke-width="2"
                   ></lucide-icon>
                 </button>
-                <div class="layout-picker-dropdown glass-card">
+                <div class="layout-picker-dropdown glass-card" [class.open]="layoutMenuOpen">
                   <div class="layout-picker-title">Guide Layout</div>
                   <div class="layout-options">
                     <button
@@ -1020,7 +1037,7 @@
               class="icon-btn"
               [class.active]="guideOpen"
               (click)="toggleGuide()"
-              title="Toggle Guide"
+              title="Toggle Guide" [attr.aria-expanded]="guideOpen"
             >
               <lucide-icon name="list" class="icon"></lucide-icon>
             </button>
@@ -1035,15 +1052,14 @@
         class="guide-panel"
         aria-label="Programme guide"
         [style.height.px]="guideLayout === 'overlay' ? guideHeight : null"
-        [style.width.px]="guideLayout === 'side' ? guideHeight * 1.6 : null"
-        [style.max-width]="guideLayout === 'side' ? '50vw' : null"
+        [style.width.px]="guideLayout === 'side' ? guideWidth : null"
       >
         <!-- Drag Handle (overlay = top edge; side = left edge) -->
         <div
           class="guide-drag-handle"
           [class.guide-drag-handle--side]="guideLayout === 'side'"
-          (mousedown)="onGuideDragStart($event)"
-          (touchstart)="onGuideDragStart($event)"
+          [guideResize]="guideLayout"
+          (guideSize)="resizeGuide($event)"
         >
           <div class="drag-indicator"></div>
         </div>

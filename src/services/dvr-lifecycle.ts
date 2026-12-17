@@ -6,8 +6,8 @@
  * database. The recorder supplies the row, the padding and the time.
  */
 
-/** A window shorter than this cannot produce anything playable. */
-export const MIN_RECORDING_SECONDS = 10;
+/** FFmpeg receives a whole-second duration, including the last partial second. */
+export const MIN_RECORDING_SECONDS = 1;
 
 export interface RecordingPadding {
     /** Seconds to begin before the programme starts. */
@@ -93,7 +93,7 @@ export function classifySchedule(
 
     if (now < padded.startMs) return { action: 'wait' };
 
-    const remainingSeconds = Math.floor((padded.endMs - now) / 1000);
+    const remainingSeconds = Math.ceil((padded.endMs - now) / 1000);
     if (remainingSeconds < MIN_RECORDING_SECONDS) {
         return { action: 'missed', reason: describeMissedWindow(padded, now) };
     }

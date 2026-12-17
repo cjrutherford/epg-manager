@@ -85,15 +85,38 @@ article h3, article p { margin: 4px 0; }
     .summary strong { font-size: 17px; }
     nav button { height: 45px; }
 }
+.guide-toggle, .splitter { display: none; }
+.browser { min-width: 0; }
 @media (orientation: landscape) {
+    .guide-toggle { display: flex; padding-inline: 10px; color: var(--accent); }
+    .guide-hidden:not(.browse) .browser, .browse .splitter { display: none; }
+    .browser { position: relative; }
+    main:not(.browse) .browser {
+        flex: 0 0 clamp(min(300px, 48%), var(--guide-size), min(60%, 100% - 320px));
+        padding-left: 20px;
+    }
+    .splitter {
+        display: grid; place-items: center; position: absolute; inset: 0 auto 0 0;
+        width: 20px; cursor: ew-resize; background: var(--tint);
+    }
+    .splitter::before { content: ''; width: 4px; height: 48px; border-radius: 4px; background: var(--accent); }
+    .station { padding-inline: 6px; }
+    .tune { gap: 8px; }
+    .tune > small { display: none; }
+    .now { padding-block: 6px; }
+    .summary strong { font-size: 16px; -webkit-line-clamp: 1; }
     main { flex-direction: row; }
     header { height: 44px; }
-    .deck { width: 52%; }
+    .deck { flex: 1; min-width: 0; }
     .screen { max-height: none; flex: 1; min-height: 0; }
     .transport { height: 44px; }
-    .now { display: none; }
+
     nav button { height: 44px; flex-direction: row; }
     nav { padding: 0; }
 }
 
 .tune > span > span { color: var(--muted); }
+
+@media (orientation: landscape) and (max-height: 480px) {
+    .now { display: none; }
+}

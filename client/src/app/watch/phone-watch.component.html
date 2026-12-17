@@ -9,11 +9,13 @@
     <button (click)="closeSearch()" aria-label="Close search"><lucide-icon name="x"/></button>
   } @else {
     <img src="/assets/mascot.jpg" alt=""><strong>TUNER DAEMON</strong>
+    <button class="guide-toggle" (click)="guideHidden=!guideHidden" [attr.aria-expanded]="!guideHidden"
+      [attr.aria-label]="guideHidden ? 'Show guide' : 'Hide guide'"><lucide-icon name="list"/>Guide</button>
     <button (click)="find()" aria-label="Search"><lucide-icon name="search"/></button>
     <button (click)="w.serverSettingsOpen=true" aria-label="Server connection"><lucide-icon name="server"/></button>
   }
 </header>
-<main [class.browse]="searching || tab === 'more'">
+<main [class.guide-hidden]="guideHidden" [style.--guide-size]="guidePercent + '%'" [class.browse]="searching || tab === 'more'">
   <section class="deck">
     <div class="screen" #screen>
       <ng-content/>
@@ -41,7 +43,7 @@
     </div>
     @if (channel) {
       <div class="now">
-        <button class="summary" (click)="w.playingRecording ? w.backToLive() : schedule=!schedule" [attr.aria-expanded]="schedule">
+        <button class="summary" (click)="w.playingRecording ? w.backToLive() : toggleSchedule()" [attr.aria-expanded]="schedule">
           <small><b [class.wait]="w.loading || w.paused || w.error">{{w.error ? 'Offline' : w.loading ? 'Connecting' : w.paused ? 'Paused' : w.playingRecording ? 'DVR' : 'Live'}}</b>
             {{w.playingRecording ? 'Return to live TV' : channel.channel_number + (show?.title ? '  /  ' + name(channel) : '')}}</small>
           <strong>{{w.playingRecording || show?.title || name(channel)}}</strong>
@@ -50,11 +52,12 @@
           }
         </button>
         <button class="fav" [class.saved]="w.isFavorite(channel.id)" (click)="favorite(channel)" aria-label="Favorite current channel" [attr.aria-pressed]="w.isFavorite(channel.id)"><lucide-icon name="heart" [strokeWidth]="1.8"/></button>
-        <button (click)="schedule=!schedule" aria-label="Channel schedule"><lucide-icon [name]="schedule ? 'chevron-down' : 'calendar-days'"/></button>
+        <button (click)="toggleSchedule()" aria-label="Channel schedule"><lucide-icon [name]="schedule ? 'chevron-down' : 'calendar-days'"/></button>
       </div>
     }
   </section>
   <section class="browser">
+    <div class="splitter" guideResize="side" (guideSize)="resizeGuide($event)"></div>
     @if (tab === 'more') {
       <div class="options">
         <h2>Settings</h2>
@@ -86,7 +89,9 @@
           <div class="station" [class.tuned]="c.id===channel?.id && !w.playingRecording">
             <button class="tune" (click)="tune(c)" [attr.aria-current]="c.id===channel?.id">
               <img [src]="c.logo ? w.resolveUrl(c.logo) : '/assets/mascot.jpg'" loading="lazy" [appImageFallback]="c.name" alt="">
-              <span><strong>{{name(c)}}</strong><span>{{current?.title || tags(c).join(' · ') || 'Live TV'}}</span></span>
+              <span><strong>{{name(c)}}</strong><span>{{current?.title || 'No listing available'}}</span>
+                @if (current?.start && current?.stop) { <small>{{w.fmtTimeRange(current.start,current.stop)}}</small> }
+              </span>
               <small>{{c.channel_number}}</small>
             </button>
             <button class="fav" [class.saved]="w.isFavorite(c.id)" [attr.aria-label]="'Favorite '+name(c)" [attr.aria-pressed]="w.isFavorite(c.id)" (click)="favorite(c)"><lucide-icon name="heart" [strokeWidth]="1.8"/></button>

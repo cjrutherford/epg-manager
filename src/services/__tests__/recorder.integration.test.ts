@@ -63,8 +63,11 @@ it('handles late starts, expired windows and disabled channels without capturing
     const disabled = await book('disabled', 'scheduled', -1, 60, 'two');
     const active = await book('late');
     const child = encoder();
-    await dvr.checkScheduledRecordings();
-    await turn();
+    const countBefore = run.mock.calls.length;
+    await Promise.all([dvr.checkScheduledRecordings(), dvr.checkScheduledRecordings()]);
+    expect(run.mock.calls).toHaveLength(countBefore + 1);
+    expect(run.mock.calls.at(-1)[1]).not.toContain('-http_persistent');
+    expect((await read(active)).status).toBe('recording');
     expect((await read(missed)).status).toBe('missed');
     expect((await read(future)).status).toBe('scheduled');
     expect((await read(disabled)).error_message).toMatch(/disabled/);
