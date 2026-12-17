@@ -1,6 +1,6 @@
 services:
   epg-manager:
-    image: ghcr.io/cjrutherford/epg-manager:${TAG:-0.7.0}
+    image: ghcr.io/cjrutherford/epg-manager:${TAG:-0.8.0}
     build:
       context: .
       dockerfile: Dockerfile
