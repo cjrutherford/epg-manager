@@ -149,3 +149,13 @@ describe('isRefreshDue', () => {
     expect(isRefreshDue(d, null, now)).toBe(false);
   });
 });
+
+it('rejects ambiguous or empty XMLTV mappings', () => {
+    const source = { id:'mapped', label:'Mapped', kind:'xmltv', provides:['guide'] };
+    const valid = (channelMap: Record<string, string>) => validateDescriptor({
+        ...source, fetch: {url:'https://example.com/feed.xml', channelMap}
+    }).valid;
+    expect(valid({})).toBe(false);
+    expect(valid({ one:'station', two:'station' })).toBe(false);
+    expect(valid({ one:'station' })).toBe(true);
+});

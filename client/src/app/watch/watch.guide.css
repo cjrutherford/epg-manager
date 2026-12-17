@@ -156,6 +156,8 @@
 }
 
 .guide-grid {
+    --slot-width: 200px;
+    --station-width: 200px;
     height: 100%;
     width: max-content;
     min-width: 100%;
@@ -172,7 +174,7 @@
     flex-shrink: 0;
 }
 .timeline-channel-spacer {
-    width: 200px; flex-shrink: 0;
+    width: var(--station-width); flex-shrink: 0;
     border-right: 1px solid rgba(var(--color-primary-rgb),0.08);
     padding: 8px 12px; font-size: var(--font-xs);
     color: var(--text-muted); text-transform: uppercase;
@@ -180,7 +182,7 @@
     position: sticky; left: 0; z-index: 5;
 }
 .timeline-block {
-    flex-shrink: 0; width: 200px;
+    flex-shrink: 0; width: var(--slot-width);
     padding: 8px 12px; font-size: var(--font-xs);
     color: var(--text-secondary); border-right: 1px solid rgba(var(--color-primary-rgb),0.03);
     font-family: var(--font-mono);
@@ -212,7 +214,7 @@
 .guide-row.active { background: rgba(var(--color-primary-rgb),0.08); }
 
 .guide-channel {
-    width: 200px; flex-shrink: 0;
+    width: var(--station-width); flex-shrink: 0;
     display: flex; align-items: center; gap: 6px;
     padding: 0 10px; border-right: 1px solid rgba(var(--color-primary-rgb),0.08);
     cursor: pointer; position: sticky; left: 0; background: inherit; z-index: 2;
@@ -243,12 +245,19 @@
 
 .guide-programs { flex: 1; position: relative; display: flex; min-width: fit-content; }
 .guide-program {
-    position: absolute; height: 100%; top: 0;
+    position: absolute; height: calc(100% - 4px); top: 0;
     border-right: 1px solid var(--border-subtle);
     background: linear-gradient(135deg, rgba(var(--color-primary-rgb),0.08) 0%, rgba(var(--color-primary-rgb),0.04) 100%);
-    padding: 5px 10px; overflow: hidden; cursor: pointer;
-    transition: background 0.15s; border-radius: 3px; margin: 3px 0;
+    padding: 3px min(10px, 1%); overflow: hidden; cursor: pointer;
+    transition: background 0.15s; border-radius: 4px; margin: 2px 0;
 }
+.guide-row.active .guide-channel { box-shadow: inset 3px 0 var(--color-primary); }
+.guide-row.active .guide-channel-name { color: var(--color-primary); }
+.guide-program.on-air {
+    background: linear-gradient(110deg, rgba(var(--color-primary-rgb), .18), rgba(var(--color-secondary-rgb), .09));
+    box-shadow: inset 0 -2px rgba(var(--color-primary-rgb), .55);
+}
+.guide-program.on-air .prog-time { color: var(--color-primary); }
 .guide-program:hover { background: linear-gradient(135deg, rgba(var(--color-primary-rgb),0.15) 0%, rgba(var(--color-primary-rgb),0.08) 100%); z-index: 10; }
 .prog-title { font-family: var(--font-heading); font-weight: 600; font-size: var(--font-xs); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prog-time { font-size: var(--font-xs); color: var(--text-muted); font-family: var(--font-mono); margin-top: 1px; }
@@ -270,11 +279,16 @@
    rows and channel labels grow so they remain readable from a sofa. */
 @media (min-width: 1600px) {
     .guide-row { height: 56px; }
-    .guide-channel { width: 260px; gap: 10px; padding: 0 14px; }
-    .timeline-channel-spacer { width: 260px; }
-    .timeline-block { width: 240px; }
+    .guide-channel { gap: 10px; padding: 0 14px; }
+    .guide-grid { --station-width: 260px; --slot-width: 240px; }
     .guide-channel-logo { width: 36px; height: 36px; }
     .guide-channel-name { font-size: var(--font-lg); }
     .guide-channel-number { font-size: var(--font-sm); }
     .prog-title { font-size: var(--font-md); }
+}
+
+@media (max-width: 768px) {
+    .guide-grid { --station-width: 124px; --slot-width: 160px; }
+    .guide-channel { gap: 3px; padding-inline: 4px; }
+    .guide-row { height: 48px; }
 }

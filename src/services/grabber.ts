@@ -17,7 +17,7 @@ import { SITE_COOLDOWN_MS, siteCoolingDown } from './pipeline-utils';
 dayjs.extend(utc);
 
 const REPO_DIR = path.join(DB_DIR, 'iptv-org-epg');
-const MAX_CHANNEL_FAILURES_BEFORE_DISABLE = 5; // Auto-disable channel after 5 consecutive failures
+
 
 interface SkipInfo {
     shouldSkip: boolean;
@@ -75,11 +75,8 @@ async function recordSiteAttempt(site: string, success: boolean) {
     }
 }
 
-/**
- * Track channel-level grab results and auto-disable channels with consistent failures.
- * Returns true if the channel was auto-disabled.
- */
-export async function recordChannelGrabResult(xmltvId: string, success: boolean): Promise<boolean> {
+/** A guide failure says nothing about whether a stream plays. */
+export async function recordChannelGrabResult(xmltvId: string, success: boolean): Promise<void> {
     const now = Date.now();
 
     if (success) {
@@ -88,13 +85,13 @@ export async function recordChannelGrabResult(xmltvId: string, success: boolean)
             sql: `INSERT INTO channel_grab_status (xmltv_id, consecutive_failures, last_success, auto_disabled) 
                   VALUES (?, 0, ?, 0)
                   ON CONFLICT(xmltv_id) DO UPDATE SET 
-                  consecutive_failures = 0, last_success = ?, auto_disabled = 0`,
+                  consecutive_failures = 0, last_success = ?`,
             args: [xmltvId, now, now]
         });
-        return false;
+        return;
     }
 
-    // Record failure and get updated count
+    // Keep failure history for diagnostics and provider selection.
     await db.execute({
         sql: `INSERT INTO channel_grab_status (xmltv_id, consecutive_failures, last_failure) 
               VALUES (?, 1, ?)
@@ -102,32 +99,6 @@ export async function recordChannelGrabResult(xmltvId: string, success: boolean)
               consecutive_failures = consecutive_failures + 1, last_failure = ?`,
         args: [xmltvId, now, now]
     });
-
-    // Check if threshold exceeded
-    const result = await db.execute({
-        sql: `SELECT consecutive_failures FROM channel_grab_status WHERE xmltv_id = ?`,
-        args: [xmltvId]
-    });
-
-    const failures = Number(result.rows[0]?.consecutive_failures || 0);
-
-    if (failures >= MAX_CHANNEL_FAILURES_BEFORE_DISABLE) {
-        // Auto-disable in channels table and mark in status
-        await db.execute({
-            sql: `UPDATE channels SET enabled = 0 WHERE matched_epg_id = ? OR id IN (
-                SELECT channel_id FROM manual_overrides WHERE epg_id = ?
-            )`,
-            args: [xmltvId, xmltvId]
-        });
-        await db.execute({
-            sql: `UPDATE channel_grab_status SET auto_disabled = 1 WHERE xmltv_id = ?`,
-            args: [xmltvId]
-        });
-        emitLog(`Channel ${xmltvId} auto-disabled after ${failures} consecutive failures`, 'warning');
-        return true;
-    }
-
-    return false;
 }
 
 async function recordChannelSiteResult(xmltvId: string, site: string, success: boolean, programCount: number): Promise<void> {
@@ -165,7 +136,8 @@ export async function getAutoDisabledChannels(): Promise<any[]> {
     const result = await db.execute(`
         SELECT cgs.*, c.name, c.group_title
         FROM channel_grab_status cgs
-        LEFT JOIN channels c ON c.matched_epg_id = cgs.xmltv_id
+        JOIN channels c ON COALESCE((SELECT epg_id FROM manual_overrides WHERE channel_id=c.id),
+            c.matched_epg_id) = cgs.xmltv_id AND c.enabled=0
         WHERE cgs.auto_disabled = 1
     `);
     return result.rows;
@@ -175,17 +147,21 @@ export async function getAutoDisabledChannels(): Promise<any[]> {
  * Re-enable auto-disabled channels
  */
 export async function reEnableChannels(xmltvIds: string[]): Promise<number> {
-    for (const xmltvId of xmltvIds) {
-        await db.execute({
-            sql: `UPDATE channel_grab_status SET consecutive_failures = 0, auto_disabled = 0 WHERE xmltv_id = ?`,
-            args: [xmltvId]
+    let restored = 0;
+    for (const xmltvId of new Set(xmltvIds)) {
+        const result = await db.execute({
+            sql: `UPDATE channels SET enabled = 1 WHERE enabled = 0 AND COALESCE(
+                (SELECT epg_id FROM manual_overrides WHERE channel_id=channels.id), matched_epg_id) = ?
+                AND EXISTS (SELECT 1 FROM channel_grab_status WHERE xmltv_id = ? AND auto_disabled = 1)`,
+            args: [xmltvId, xmltvId]
         });
+        restored += result.rowsAffected;
         await db.execute({
-            sql: `UPDATE channels SET enabled = 1 WHERE matched_epg_id = ?`,
+            sql: 'UPDATE channel_grab_status SET consecutive_failures = 0, auto_disabled = 0 WHERE xmltv_id = ? AND auto_disabled = 1',
             args: [xmltvId]
         });
     }
-    return xmltvIds.length;
+    return restored;
 }
 
 const defaultConfig = {
@@ -358,6 +334,7 @@ export async function grabSiteBatchInProcess(
         const configModule = await import(configUrl);
         const siteConfig = configModule.default || configModule;
         const config = merge({}, defaultConfig, siteConfig);
+        if (force) config.request.cache = false;
         
         // Ensure maxConnections and timeout from environment or options can override
         if (process.env.TIMEOUT) {
@@ -539,8 +516,8 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
             WHERE m.xmltv_id IN (${ids.map(() => '?').join(',')})
             AND es.enabled = 1
             AND es.grab_capable = 1
-            AND m.site IS NOT NULL
-            AND m.site_id IS NOT NULL
+            AND m.site <> ''
+            AND m.site_id <> ''
             ORDER BY es.priority DESC, COALESCE(es.channel_count_estimate, 0) DESC, m.site
         `,
         args: ids
@@ -588,6 +565,7 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
             const configModule = await import(configUrl);
             const siteConfig = configModule.default || configModule;
             const config = merge({}, defaultConfig, siteConfig);
+            if (force) config.request.cache = false;
 
             const grabber = new EPGGrabber(config);
             const days = parseInt(epgDays, 10) || 1;
@@ -645,10 +623,7 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
 
     const duration = Date.now() - startTime;
     await recordGrabLog(xmltvId, 'all', false, lastError || 'All sites failed or returned 0 programs in-process', 0, duration);
-    const wasDisabled = await recordChannelGrabResult(xmltvId, false);
-    if (wasDisabled) {
-        emitLog(`Channel ${xmltvId} auto-disabled after failures`, 'warning');
-    }
+    await recordChannelGrabResult(xmltvId, false);
     return false;
 }
 

@@ -19,7 +19,12 @@ import { ThemeMenuComponent } from '../shared/theme-menu.component';
 import { LanguageMenuComponent } from '../shared/language-menu.component';
 import { StatusBadgeComponent } from '../shared/status-badge.component';
 
-interface Channel {
+import { Capacitor } from '@capacitor/core';
+
+import { mobilePlayer } from './mobile-player';
+import { PhoneWatchComponent } from './phone-watch.component';
+
+export interface Channel {
     id: string;
     name: string;
     group_title: string;
@@ -34,8 +39,9 @@ interface Channel {
 
 @Component({
     selector: 'app-watch',
+    host: { '[class.phone]': 'phone', '[class.native-pip]': 'nativePip' },
     standalone: true,
-    imports: [CommonModule, FormsModule, RouterLink, LucideAngularModule, ModalComponent, ImageFallbackDirective, ThemeMenuComponent, StatusBadgeComponent, LanguageMenuComponent],
+    imports: [PhoneWatchComponent, CommonModule, FormsModule, RouterLink, LucideAngularModule, ModalComponent, ImageFallbackDirective, ThemeMenuComponent, StatusBadgeComponent, LanguageMenuComponent],
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
     changeDetection: ChangeDetectionStrategy.OnPush,
     templateUrl: './watch.component.html',
@@ -114,6 +120,59 @@ export class WatchComponent implements OnInit, OnDestroy {
     guideLoading = false;
     error = '';
     isDocumentHidden = false;
+    nativePip = false;
+    readonly phone = Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('MiniPlayer');
+    paused = false;
+    playingRecording = '';
+    localVideo = false;
+    expanded = false;
+
+    @HostListener('window:phoneexpanded')
+    onExpanded() { this.expanded = true; }
+    @HostListener('window:phoneinline')
+    onInline() { this.expanded = false; }
+    @HostListener('window:phonepaused')
+    onPaused() { this.paused = true; this.loading = false; }
+    @HostListener('window:phoneresumed')
+    onResumed() { this.paused = false; }
+    @HostListener('window:phonebuffering')
+    onBuffering() { this.loading = true; }
+    @HostListener('window:phonereconnecting')
+    onReconnect() { this.reconnecting = this.loading = true; }
+    @HostListener('window:phoneready')
+    onReady() {
+        this.paused = this.reconnecting = this.loading = false;
+        this.error = '';
+    }
+    @HostListener('window:phonefailed')
+    onFailed() {
+        this.loading = this.reconnecting = false;
+        this.error = 'Stream unavailable';
+    }
+    @HostListener('window:phoneended')
+    backToLive() { this.tuneToChannel(this.currentChannelIndex); }
+
+    private startPhoneVideo(url: string, live: boolean) {
+        this.localVideo = this.paused = false;
+        this.loading = true;
+        this.error = '';
+        clearInterval(this.keepAliveInterval);
+        if (live) this.startKeepAlive(url);
+        void mobilePlayer.play({url: this.resolveUrl(url), live, muted: this.muted})
+            .catch(() => { this.onFailed(); this.cdr.markForCheck(); });
+    }
+
+    @HostListener('window:pipentered')
+    onPipEntered(): void {
+        this.nativePip = true;
+    }
+
+    @HostListener('window:pipexited')
+    onPipExited(): void {
+        this.nativePip = false;
+        this.onVisibilityChange();
+        this.onResize();
+    }
     dataState: { hasChannels: boolean; hasPrograms: boolean; hasPlaylist: boolean; lastGuideAt?: number | null; isEmpty: boolean } | null = null;
     isOffline = false;
     serverUnreachable = false;
@@ -281,7 +340,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         window.addEventListener('offline', this.offlineHandler);
 
         const urlParams = new URLSearchParams(window.location.search);
-        this.isPopoutMode = urlParams.get('popout') === 'true';
+        this.isPopoutMode = !this.phone && urlParams.get('popout') === 'true';
 
         // Idle detection: hide UI controls after inactivity
         this.boundOnUserActivity = this.onUserActivity.bind(this);
@@ -301,7 +360,7 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         // Dynamic import of browser-only SpatialNavigation
         // @ts-ignore
-        import('spatial-navigation-js').then((mod: any) => {
+        if (!this.phone) import('spatial-navigation-js').then((mod: any) => {
             const SpatialNavigation = mod.default || mod;
             SpatialNavigation.init();
             SpatialNavigation.add({
@@ -329,6 +388,9 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.currentTimeMs = Date.now();
         this.updateActiveProgram();
         this.currentTimeInterval = setInterval(() => {
+            if (this.phone && !this.nativePip && !this.guideLoading && this.guideEndMs && this.guideEndMs < Date.now() + 1800000) {
+                void this.loadGuide();
+            }
             this.currentTimeMs = Date.now();
             this.updateActiveProgram();
             this.cdr.markForCheck();
@@ -394,7 +456,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     updateGuideHours(): void {
-        if (!this.isBrowser) return;
+        if (!this.isBrowser || this.phone) return;
         // ensure guide timeline covers total screen width (1 hour = 400px, channel info = 220px)
         const minHours = Math.max(3, Math.ceil((window.innerWidth - 220) / 400) + 1);
         if (minHours !== this.guideHours) {
@@ -406,6 +468,8 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     ngOnDestroy(): void {
+        clearInterval(this.keepAliveInterval);
+        if (this.phone) void mobilePlayer.control({action:'stop'});
         if (this.hls) { this.hls.destroy(); this.hls = null; }
         if (this.castSub) { this.castSub.unsubscribe(); this.castSub = null; }
         if (this.recordingsSub) { this.recordingsSub.unsubscribe(); this.recordingsSub = null; }
@@ -439,9 +503,10 @@ export class WatchComponent implements OnInit, OnDestroy {
 
     @HostListener('window:resize')
     onResize(): void {
-        if (!this.isBrowser) return;
+        if (!this.isBrowser || this.nativePip) return;
         this.isMobile = window.innerWidth < 768;
         this.updateGuideHours();
+        if (this.guideOpen && !this.phone) this.updateVirtualScroll();
     }
 
     private wasPlayingBeforeHidden = false;
@@ -450,6 +515,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     onVisibilityChange(): void {
         if (!this.isBrowser) return;
         this.isDocumentHidden = document.hidden;
+        if (this.phone && !this.localVideo) return;
 
         // On standard web browsers, tab visibility change is ineffective (audio/video continues playing).
         // Only run auto-pause on native Capacitor mobile apps when sent to background without PiP.
@@ -457,7 +523,7 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         if (isCapacitor) {
             if (document.hidden) {
-                const isPipActive = !!(document.pictureInPictureElement);
+                const isPipActive = this.nativePip || !!document.pictureInPictureElement;
                 if (!isPipActive && this.videoRef?.nativeElement) {
                     const video = this.videoRef.nativeElement;
                     if (!video.paused) {
@@ -571,6 +637,14 @@ export class WatchComponent implements OnInit, OnDestroy {
 
             this.applyFilters();
 
+            if (this.phone && prevPlayingId) {
+                this.currentChannelIndex = this.channels.findIndex(ch => ch.id === prevPlayingId);
+                this.updateActiveProgram();
+                if (this.currentChannelIndex < 0) {
+                    clearInterval(this.keepAliveInterval);
+                    void mobilePlayer.control({action:'stop'});
+                }
+            }
             // If the currently playing channel was disabled (no longer in guide), clear selection
             if (prevPlayingId && !this.channels.some(c => String(c.id) === prevPlayingId)) {
                 this.currentChannelIndex = -1;
@@ -638,6 +712,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         setTimeout(() => {
             this.updateSpatialScope();
             if (this.guideOpen) {
+                this.updateVirtualScroll();
                 document.querySelector<HTMLElement>('.guide-channel')?.focus();
             }
         }, 50);
@@ -766,28 +841,18 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.filteredChannels = [...favs, ...others];
         this.cachedFavChannels = favs;
         this.cachedOtherChannels = others;
+        if (this.phone) return;
         this.updateVirtualScroll();
 
         // Pre-compute program positions and fill unguided gaps
-        const pxPerMs = 200 / (30 * 60 * 1000);
         for (const ch of this.filteredChannels) {
             ch.programs = this.fillProgramGaps(ch.programs || [], this.guideStartMs, this.guideEndMs);
             for (const prog of ch.programs) {
-                const start = this.parseEpgTime(prog.start);
-                const stop = this.parseEpgTime(prog.stop);
-                if (start && this.guideStartMs) {
-                    const offsetMs = Math.max(0, start.getTime() - this.guideStartMs);
-                    prog._left = (offsetMs * pxPerMs) + 'px';
-                } else {
-                    prog._left = '0px';
-                }
-                if (start && stop && this.guideStartMs && this.guideEndMs) {
-                    const clampedStart = Math.max(start.getTime(), this.guideStartMs);
-                    const clampedEnd = Math.min(stop.getTime(), this.guideEndMs);
-                    prog._width = Math.max(40, (clampedEnd - clampedStart) * pxPerMs) + 'px';
-                } else {
-                    prog._width = '100px';
-                }
+                const start = Math.max(prog._startMs, this.guideStartMs);
+                const stop = Math.min(prog._stopMs, this.guideEndMs);
+                // Use the same responsive half-hour scale as the timeline.
+                prog._left = `calc(var(--slot-width) * ${(start - this.guideStartMs) / 1800000})`;
+                prog._width = `calc(var(--slot-width) * ${(stop - start) / 1800000})`;
             }
         }
 
@@ -808,7 +873,7 @@ export class WatchComponent implements OnInit, OnDestroy {
                     _stopMs: e ? e.getTime() : 0
                 };
             })
-            .filter(p => p._startMs && p._stopMs && p._startMs < guideEndMs && p._stopMs > guideStartMs)
+            .filter(p => !p.isPlaceholder && p._startMs && p._stopMs > p._startMs && p._startMs < guideEndMs && p._stopMs > guideStartMs)
             .sort((a, b) => a._startMs - b._startMs);
 
         const filled: any[] = [];
@@ -888,12 +953,16 @@ export class WatchComponent implements OnInit, OnDestroy {
             return;
         }
 
+        const viewport = this.guideRowsRef?.nativeElement;
+        this.rowHeight = viewport?.querySelector<HTMLElement>('.guide-row')?.offsetHeight || this.rowHeight;
+        if (viewport) this.currentScrollTop = viewport.scrollTop;
+        const dividerHeight = viewport?.querySelector<HTMLElement>('.guide-section-divider')?.offsetHeight || 33;
         // Calculate offset for fav channels section + dividers
         let otherSectionOffset = 0;
         if (this.cachedFavChannels.length > 0) {
-            otherSectionOffset += 33 + (this.cachedFavChannels.length * this.rowHeight);
+            otherSectionOffset += dividerHeight + (this.cachedFavChannels.length * this.rowHeight);
             if (this.cachedOtherChannels.length > 0) {
-                otherSectionOffset += 33; // Second divider height
+                otherSectionOffset += dividerHeight; // Second divider height
             }
         }
 
@@ -904,8 +973,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         const buffer = 5;
         startIndex = Math.max(0, startIndex - buffer);
 
-        // Compute visible area manually (header+timeline take space, so height is rough)
-        const visibleRowsCount = Math.ceil((this.guideHeight || 340) / this.rowHeight) + (buffer * 2);
+        const visibleRowsCount = Math.ceil((viewport?.clientHeight || this.guideHeight || 340) / this.rowHeight) + (buffer * 2);
         const endIndex = Math.min(this.cachedOtherChannels.length, startIndex + visibleRowsCount);
 
         this.visibleOtherChannels = this.cachedOtherChannels.slice(startIndex, endIndex);
@@ -915,6 +983,8 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     onSearchChange(): void {
+        if (this.guideRowsRef) this.guideRowsRef.nativeElement.scrollTop = 0;
+        this.currentScrollTop = 0;
         this.applyFilters();
     }
 
@@ -939,6 +1009,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     // ── Channel Tuning ──────────────────────────
     tuneToChannel(index: number): void {
         if (index < 0 || index >= this.channels.length) return;
+        this.playingRecording = '';
         this.currentChannelIndex = index;
         const ch = this.channels[index];
         this.updateActiveProgram();
@@ -982,8 +1053,8 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         if (target.programs && target.programs.length > 0) {
             const active = target.programs.find((p: any) => {
-                const startMs = new Date(p.start).getTime();
-                const stopMs = new Date(p.stop).getTime();
+                const startMs = this.parseEpgTime(p.start)?.getTime() ?? NaN;
+                const stopMs = this.parseEpgTime(p.stop)?.getTime() ?? NaN;
                 return startMs <= nowMs && stopMs > nowMs;
             });
             if (active) return active;
@@ -1063,6 +1134,15 @@ export class WatchComponent implements OnInit, OnDestroy {
             return;
         }
 
+        if (this.phone) {
+            this.localVideo = url.startsWith('blob:');
+            ++this.streamGeneration;
+            if (!this.localVideo && !this.isCasting && !forceCast) {
+                this.startPhoneVideo(url, true);
+                return;
+            }
+            void mobilePlayer.control({action:'stop'});
+        }
         this.armStreamStartWatchdog();
 
         const resolvedUrl = this.resolveUrl(url);
@@ -1443,11 +1523,24 @@ export class WatchComponent implements OnInit, OnDestroy {
             return;
         }
         this.dvrOpen = false;
+        this.playingRecording = rec.programTitle;
         this.playStream(url);
     }
 
     playSystemRecording(rec: SystemRecording): void {
         if (!rec.url || !this.videoRef?.nativeElement) return;
+        if (this.phone) {
+            ++this.streamGeneration;
+            this.hls?.destroy();
+            this.hls = null;
+            clearInterval(this.watchdogInterval);
+            this.clearStreamStartWatchdog();
+            this.videoRef.nativeElement.pause();
+            this.dvrOpen = false;
+            this.playingRecording = rec.program_title;
+            this.startPhoneVideo(rec.url, false);
+            return;
+        }
         if (this.hls) {
             this.hls.destroy();
             this.hls = null;
@@ -1670,6 +1763,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         if (this.videoRef?.nativeElement) {
             this.videoRef.nativeElement.muted = this.muted;
         }
+        if (this.phone) void mobilePlayer.control({action:'mute', muted:this.muted});
         this.storage.setMuted(this.muted);
     }
 
@@ -1718,26 +1812,6 @@ export class WatchComponent implements OnInit, OnDestroy {
         if (now < s.getTime()) return 0;
         if (now > e.getTime()) return 100;
         return ((now - s.getTime()) / (e.getTime() - s.getTime())) * 100;
-    }
-
-    programLeft(prog: any): string {
-        if (!this.guideStartMs) return '0px';
-        const start = this.parseEpgTime(prog.start);
-        if (!start) return '0px';
-        const offsetMs = Math.max(0, start.getTime() - this.guideStartMs);
-        const pxPerMs = 200 / (30 * 60 * 1000);
-        return (offsetMs * pxPerMs) + 'px';
-    }
-
-    programWidth(prog: any): string {
-        const start = this.parseEpgTime(prog.start);
-        const stop = this.parseEpgTime(prog.stop);
-        if (!start || !stop) return '100px';
-        const clampedStart = Math.max(start.getTime(), this.guideStartMs);
-        const clampedEnd = Math.min(stop.getTime(), this.guideEndMs);
-        const durationMs = clampedEnd - clampedStart;
-        const pxPerMs = 200 / (30 * 60 * 1000);
-        return Math.max(40, durationMs * pxPerMs) + 'px';
     }
 
     private _computeTimelineSlots(): string[] {
@@ -1896,6 +1970,22 @@ export class WatchComponent implements OnInit, OnDestroy {
     async togglePictureInPicture(): Promise<void> {
         if (!this.isBrowser || !this.videoRef) return;
         const video = this.videoRef.nativeElement;
+        if (this.phone && !this.localVideo) {
+            if (this.nativePip) return;
+            if (this.isCasting || this.loading || this.paused || this.error) {
+                this.toast.show('Start a video on this phone first', 'warning');
+                return;
+            }
+
+            try {
+                await mobilePlayer.enter();
+            } catch {
+                this.nativePip = false;
+                this.cdr.markForCheck();
+                this.toast.show('Mini player unavailable. Check picture-in-picture access in Android settings.', 'warning');
+            }
+            return;
+        }
         try {
             if (document.pictureInPictureElement) {
                 await document.exitPictureInPicture();
@@ -2139,6 +2229,7 @@ export class WatchComponent implements OnInit, OnDestroy {
             url = 'http://' + url;
         }
         localStorage.setItem('tuner_daemon_server_url', url);
+        if (this.phone) this.currentChannelIndex = -1;
         this.serverSettingsOpen = false;
         this.loadCategories();
         this.loadGuide();

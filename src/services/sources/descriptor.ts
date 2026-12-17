@@ -27,6 +27,10 @@ export interface FetchSpec {
     refresh?: string;
     /** Send If-None-Match / If-Modified-Since so an unchanged feed costs a 304. */
     conditional?: boolean;
+    /** Only import these M3U identities, independent of rotating stream URLs. */
+    includeChannels?: string[];
+    /** Reviewed XMLTV station ID to lineup channel ID. */
+    channelMap?: Record<string, string>;
     maxBytes?: number;
     timeoutMs?: number;
 }
@@ -131,6 +135,18 @@ export function validateDescriptor(input: unknown): ValidationResult {
         }
         if (fetchSpec.url && typeof fetchSpec.url === 'string' && !isAcceptableUrl(fetchSpec.url)) {
             errors.push('fetch.url must be http(s) or a /files/ path');
+        }
+        const mapping = fetchSpec.channelMap;
+        if (mapping !== undefined && (d.kind !== 'xmltv' || !mapping || typeof mapping !== 'object' ||
+            Array.isArray(mapping) || !Object.keys(mapping).length ||
+            new Set(Object.values(mapping)).size !== Object.keys(mapping).length ||
+            Object.entries(mapping).some(([key, id]) => !key.trim() || typeof id !== 'string' || !id.trim()))) {
+            errors.push('fetch.channelMap must map XMLTV IDs to unique lineup channel IDs');
+        }
+        const channels = fetchSpec.includeChannels;
+        if (channels !== undefined && (d.kind !== 'm3u' || !Array.isArray(channels) ||
+            !channels.length || !channels.every(key => typeof key === 'string' && /^(id|name):\S/.test(key)))) {
+            errors.push('fetch.includeChannels requires a nonempty M3U list of id: or name: keys');
         }
         if (fetchSpec.refresh !== undefined && parseDuration(fetchSpec.refresh) === null) {
             errors.push('fetch.refresh must look like "30s", "45m", "12h" or "7d"');

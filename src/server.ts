@@ -1,4 +1,7 @@
-import { guideCoverage } from './services/guide-refresh';
+import { StreamAnalyzer } from './services/stream-analyzer';
+import { streamSource, readStreamOverrides } from './services/stream-overrides';
+import { isRefreshDue, type SourceDescriptor } from './services/sources/descriptor';
+import { guideCoverage, guideTime } from './services/guide-refresh';
 import './services/patch-axios';
 import express from 'express';
 import { initDb, db, DB_DIR, getSetting } from './db';
@@ -355,8 +358,9 @@ export let activePipeline: PipelineQueue | null = null;
  * `syncCatalog` and `fetchGuide` through the adapter context, so this is one
  * network request per source.
  */
-async function syncGuideSources(days: number): Promise<{ sources: number; programmes: number }> {
-    const sources = (await listSources()).filter(source => source.enabled && source.provides.includes('guide'));
+async function syncGuideSources(days: number, selected?: Set<string>): Promise<{ sources: number; programmes: number }> {
+    registerBuiltInAdapters();
+    const sources = (await listSources()).filter(source => source.enabled && source.provides.includes('guide') && (!selected || selected.has(source.key)));
     let importedSources = 0;
     let importedProgrammes = 0;
 
@@ -375,7 +379,14 @@ async function syncGuideSources(days: number): Promise<{ sources: number; progra
         }
 
         try {
-            const ctx = createAdapterContext(source.key);
+            const cached = await db.execute({
+                sql: 'SELECT 1 FROM epg_programs WHERE source = ? AND stop > ? LIMIT 1',
+                args: [source.key, guideTime(Date.now())]
+            });
+            const ctx = createAdapterContext(source.key, {
+                readValidators: cached.rows.length > 0,
+                useValidators: descriptor.fetch.conditional !== false
+            });
             let channels: Array<{ id: string; displayName: string; icon: string }> = [];
             if (adapter.syncCatalog) {
                 const catalog = await adapter.syncCatalog(descriptor, ctx);
@@ -403,6 +414,8 @@ async function syncGuideSources(days: number): Promise<{ sources: number; progra
             }
 
             const stored = await persistProgrammes(source.key, channels, programmes);
+            if (stored.programmes) await ctx.commitValidators();
+            invalidateIptvOrgCache();
             importedSources++;
             importedProgrammes += stored.programmes;
             await recordSourceSync(source.key, {
@@ -418,6 +431,41 @@ async function syncGuideSources(days: number): Promise<{ sources: number; progra
 
     emitProgressComplete('grab', `Imported ${importedProgrammes} programme(s) from ${importedSources} guide source(s)`, importedSources);
     return { sources: importedSources, programmes: importedProgrammes };
+}
+
+// Short FAST schedules expire between full syncs. Use the shared queue so
+// the XMLTV refresh never races another import or output file rebuild.
+async function dueGuides() {
+    const due = new Set<string>();
+    for (const source of await listSources()) {
+        if (!source.enabled || source.kind !== 'xmltv' || !source.provides.includes('guide')) continue;
+        const d = await getSourceDescriptor(source.key);
+        if (d && isRefreshDue(d, source.lastSyncAt, Date.now())) due.add(source.key);
+    }
+    return due;
+}
+
+async function runGuideRefresh() {
+    await startJob('guide_refresh');
+    try {
+        const due = await dueGuides();
+        const imported = await syncGuideSources(Number(await getSetting('epg_days')) || 2, due);
+        if (getJobStatus().cancelRequested) throw new Error('Guide refresh cancelled');
+        if (imported.programmes) {
+            await cleanupEpgData();
+            await generatePlaylistAndEpg();
+        }
+        const stats = {
+            channelsProcessed: 0, programsProcessed: imported.programmes,
+            channelsMatched: 0, totalChannels: 0, customGrabCount: 0,
+            filesGenerated: imported.programmes ? ['playlist.m3u', 'epg.xml', 'epg.xml.gz'] : []
+        };
+        await completeJob(stats);
+        eventBus.emit('report', stats);
+    } catch (e: any) {
+        await completeJob(null, e.message);
+        eventBus.emit('report', { error: e.message });
+    }
 }
 
 export async function runFullSync() {
@@ -436,35 +484,26 @@ export async function runFullSync() {
         }
 
         // 1. Refresh Playlists (multi-playlist support)
-        const plUrlsResult = await db.execute("SELECT value FROM settings WHERE key = 'playlist_urls'");
-        const plSingleResult = await db.execute("SELECT value FROM settings WHERE key = 'playlist_url'");
-
-        let playlistUrls: string[] = [];
-        if (plUrlsResult.rows.length > 0) {
-            try {
-                playlistUrls = JSON.parse(String(plUrlsResult.rows[0].value));
-            } catch { playlistUrls = []; }
-        }
-        // Fallback to single playlist_url if no array found
-        if (playlistUrls.length === 0 && plSingleResult.rows.length > 0) {
-            playlistUrls = [String(plSingleResult.rows[0].value)];
-        }
+        const playlistUrls = await playlistInputs();
 
         if (playlistUrls.length > 0) {
+            let failures = 0;
             emitLog(`Refreshing ${playlistUrls.length} playlist(s)...`, "info");
             emitProgress(`Refreshing ${playlistUrls.length} playlist(s)...`, 0, playlistUrls.length, 'playlist');
             for (let i = 0; i < playlistUrls.length; i++) {
-                const url = playlistUrls[i];
+                const source = playlistUrls[i];
                 if (getJobStatus().cancelRequested) throw new Error("Sync cancelled by user");
                 try {
-                    emitLog(`Loading playlist: ${url}`, "info");
-                    await updatePlaylist(url);
+                    emitLog(`Loading playlist: ${source.label}`, "info");
+                    await updatePlaylist(source);
                     emitProgress(`Loaded playlist ${i + 1}/${playlistUrls.length}`, i + 1, playlistUrls.length, 'playlist');
                 } catch (e: any) {
-                    emitLog(`Failed to load playlist ${url}: ${e.message}`, "error");
+                    failures++;
+                    emitLog(`Failed to load playlist ${source.label}: ${e.message}`, "error");
                 }
             }
-            emitProgressComplete('playlist', 'Playlist refresh complete', playlistUrls.length);
+            if (failures === playlistUrls.length) throw new Error('All playlist imports failed. Previous channels were retained.');
+            emitProgressComplete('playlist', failures ? `${failures} playlist imports failed` : 'Playlist refresh complete', playlistUrls.length - failures);
         } else {
             emitLog("No playlist configured.", "warning");
             emitProgressComplete('playlist', 'No playlist configured', 0);
@@ -782,7 +821,7 @@ app.post('/api/sync', requireAuth, async (req: any, res: any) => {
  * meant only that endpoint could run it and only when nothing else was going on.
  */
 async function runPlaylistReload(): Promise<void> {
-    const urls = await getConfiguredPlaylistUrls();
+    const urls = await playlistInputs();
     if (urls.length === 0) {
         emitLog('No playlist URL configured; nothing to reload.', 'warning');
         return;
@@ -798,15 +837,16 @@ async function runPlaylistReload(): Promise<void> {
         for (let i = 0; i < urls.length; i++) {
             const url = urls[i];
             try {
-                emitLog(`Reloading playlist: ${url}`, "info");
+                emitLog(`Reloading playlist: ${url.label}`, "info");
                 total += await updatePlaylist(url);
             } catch (e: any) {
                 failed++;
-                emitLog(`Failed to reload ${url}: ${e.message}`, "error");
+                emitLog(`Failed to reload ${url.label}: ${e.message}`, "error");
             }
             emitProgress(`Reloaded ${i + 1}/${urls.length}`, i + 1, urls.length, 'playlist');
         }
 
+        if (failed === urls.length) throw new Error('All playlist imports failed. Previous channels were retained.');
         const summary = failed > 0
             ? `Playlist reload complete: ${total} channels from ${urls.length - failed}/${urls.length} playlist(s)`
             : `Playlist reload complete: ${total} channels imported`;
@@ -831,7 +871,7 @@ async function runPlaylistReload(): Promise<void> {
 
 app.post('/api/sync-playlist', requireAuth, async (req: any, res: any) => {
     try {
-        const urls = await getConfiguredPlaylistUrls();
+        const urls = await playlistInputs();
         if (urls.length === 0) {
             return res.status(400).json({ error: "No playlist URL configured." });
         }
@@ -852,10 +892,6 @@ async function runGrab(): Promise<void> {
         AND c.enabled = 1
     `);
     const ids = matched.rows.map(r => String(r.xmltv_id)).filter(Boolean);
-    if (ids.length === 0) {
-        emitLog('No matched and enabled channels found to grab.', 'warning');
-        return;
-    }
 
     await startJob('grab');
     try {
@@ -1067,13 +1103,44 @@ app.post('/api/grab/retry', requireAuth, async (req: any, res: any) => {
     }
 });
 
+const streamAnalyzer = new StreamAnalyzer();
+// Latest in-memory results and progress for enabled stream checks
+app.get('/api/streams/analysis', requireAuth, (_req, res) => {
+    res.json(streamAnalyzer.snapshot());
+});
+// Cancel the running scan and keep completed results
+app.delete('/api/streams/analysis', requireAuth, (_req, res) => {
+    streamAnalyzer.cancel();
+    res.json(streamAnalyzer.snapshot());
+});
+// Check enabled channels or a supplied list of enabled channel IDs
+app.post('/api/streams/analysis', requireAuth, async (req, res) => {
+    const ids = req.body?.ids;
+    if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string'))) {
+        res.status(400).json({error: 'Choose at least one valid channel.'});
+        return;
+    }
+    try {
+        const selected = ids && new Set<string>(ids);
+        const rows = (await db.execute('SELECT id, url FROM channels WHERE enabled = 1')).rows;
+        const rules = readStreamOverrides();
+        const inputs = rows.filter(row => !selected || selected.has(String(row.id)))
+            .map(row => ({id: String(row.id), ...streamSource(String(row.id), String(row.url), rules)}));
+        if (!inputs.length) return res.status(400).json({error: 'No enabled channels selected.'});
+        if (!streamAnalyzer.start(inputs)) return res.status(409).json({error: 'A scan is already running.'});
+        res.status(202).json(streamAnalyzer.snapshot());
+    } catch {
+        res.status(500).json({error: 'Could not start the stream scan.'});
+    }
+});
+
 app.get('/api/match/analysis', requireAuth, async (req: any, res: any) => {
     try {
         const channelsRes = await db.execute(`
-            SELECT c.id, c.name, c.group_title, c.enabled,
+            SELECT c.id, c.name, c.group_title, c.enabled, c.channel_number,
                 COALESCE(m.epg_id,c.matched_epg_id) AS matched_epg_id,
                 CASE WHEN m.epg_id IS NOT NULL THEN 'Manual Override' ELSE c.match_type END AS match_type,
-                st.last_success, st.last_failure, st.consecutive_failures,
+                st.last_success, st.last_failure, st.consecutive_failures, st.auto_disabled,
                 EXISTS (SELECT 1 FROM epg_source_channels e JOIN sources s ON s.key=e.source_key
                     WHERE e.xmltv_id=COALESCE(m.epg_id,c.matched_epg_id)
                     AND s.enabled=1 AND s.grab_capable=1 AND e.site<>'' AND e.site_id<>'') AS can_grab
@@ -1117,11 +1184,13 @@ app.get('/api/match/analysis', requireAuth, async (req: any, res: any) => {
                 id: ch.id,
                 name: ch.name,
                 group: ch.group_title,
+                number: ch.channel_number,
                 matched_epg_id: ch.matched_epg_id,
                 match_type: ch.match_type,
                 can_grab: !!ch.can_grab,
                 last_refresh: ch.last_success,
                 failed: Number(ch.consecutive_failures) > 0,
+                auto_disabled: !ch.enabled && !!ch.auto_disabled,
                 coverage: coverage.get(String(ch.matched_epg_id)) || null,
                 enabled: ch.enabled
             }))
@@ -1315,6 +1384,14 @@ async function startServer() {
     registerJobRunner('full_sync', runFullSync);
     registerJobRunner('playlist_reload', runPlaylistReload);
     registerJobRunner('grab', runGrab);
+    registerJobRunner('guide_refresh', runGuideRefresh);
+    schedule.schedule('*/15 * * * *', async () => {
+        try {
+            if ((await dueGuides()).size) requestJob('guide_refresh', 'schedule');
+        } catch (e: any) {
+            emitLog('Guide scheduling failed: ' + e.message, 'warning');
+        }
+    });
     registerJobRunner('rebuild', runRebuild);
 
     const cron = await applySyncSchedule();
@@ -2072,12 +2149,8 @@ app.post('/api/iptv-org/update-playlists', requireAuth, async (req: any, res: an
 // GET /api/playlists - List all configured playlist URLs with channel counts
 app.get('/api/playlists', requireAuth, async (req: any, res: any) => {
     try {
-        const urlsStr = await getSetting('playlist_urls');
-        const activeUrl = await getSetting('playlist_url');
-        let urls: string[] = [];
-        try { urls = urlsStr ? JSON.parse(urlsStr) : []; } catch (_) { }
-        // If there's a single active URL not in the list, prepend it
-        if (activeUrl && !urls.includes(activeUrl)) urls.unshift(activeUrl);
+        const urls = await getConfiguredPlaylistUrls();
+        const activeUrl = urls[0];
 
         // Get channel counts per source_url
         const counts = await db.execute('SELECT source_url, COUNT(*) as count FROM channels GROUP BY source_url');
@@ -2113,9 +2186,7 @@ app.post('/api/playlists', requireAuth, async (req: any, res: any) => {
         }
 
         // Get current playlist URLs
-        const urlsStr = await getSetting('playlist_urls');
-        let urls: string[] = [];
-        try { urls = urlsStr ? JSON.parse(urlsStr) : []; } catch (_) { }
+        const urls = await getConfiguredPlaylistUrls();
 
         // Check if already exists
         if (urls.includes(url)) {
@@ -2137,11 +2208,12 @@ app.post('/api/playlists', requireAuth, async (req: any, res: any) => {
             });
         }
 
+        await syncPlaylistSources(urls);
         // Import channels in background
         (async () => {
             try {
-                emitLog(`Importing channels from new playlist: ${url}`, "info");
-                const count = await updatePlaylist(url);
+                emitLog("Importing channels from new playlist", "info");
+                const count = await updatePlaylist(configuredPlaylist(url));
                 emitLog(`Imported ${count} channels from ${url}`, "success");
             } catch (e: any) {
                 emitLog(`Failed to import playlist ${url}: ${e.message}`, "error");
@@ -2165,9 +2237,7 @@ app.delete('/api/playlists', requireAuth, async (req: any, res: any) => {
         const urlStr = Array.isArray(url) ? url[0] : url;
 
         // Get current playlist URLs
-        const urlsStr = await getSetting('playlist_urls');
-        let urls: string[] = [];
-        try { urls = urlsStr ? JSON.parse(urlsStr) : []; } catch (_) { }
+        const urls = await getConfiguredPlaylistUrls();
 
         const index = urls.indexOf(urlStr);
         if (index === -1) {
@@ -2181,6 +2251,7 @@ app.delete('/api/playlists', requireAuth, async (req: any, res: any) => {
             args: [JSON.stringify(urls)]
         });
 
+        await syncPlaylistSources(urls);
         // Delete channels from this source
         await db.execute({
             sql: "DELETE FROM channels WHERE source_url = ?",
@@ -2781,31 +2852,57 @@ async function getConfiguredPlaylistUrls(): Promise<string[]> {
     // read. Still consulted here so a database written by an older build does
     // not lose its playlist.
     const legacy = await getSetting('playlist_url');
-    if (legacy && !urls.includes(legacy)) urls.unshift(legacy);
+    if (legacy && !urlsStr) urls.push(legacy);
 
-    return urls.filter(Boolean);
+    return Array.isArray(urls) ? urls.map(url => String(url || '').trim()).filter(Boolean) : [];
 }
 
-async function updatePlaylist(url: string) {
-    const sourceKey = `playlist:${url}`;
+function configuredPlaylist(url: string): SourceDescriptor {
+    return {id: 'playlist:' + url, kind: 'm3u', label: 'Configured playlist', provides: ['channels'],
+        enabled: true, priority: 0, fetch: {url, timeoutMs: 30000}};
+}
+
+// Full sync and playlist-only reload must see the same enabled inputs.
+// The registry stores redacted display URLs, so fetch the original descriptor.
+async function playlistInputs(): Promise<SourceDescriptor[]> {
+    const configured = await getConfiguredPlaylistUrls();
+    const sources = await listSources();
+    const byKey = new Map(sources.map(source => [source.key, source]));
+    const inputs = new Map<string, SourceDescriptor>();
+    for (const url of configured) {
+        const source = configuredPlaylist(url);
+        const record = byKey.get(source.id);
+        if (record && !record.enabled) continue;
+        if (record) source.label = record.label;
+        inputs.set(url, source);
+    }
+    for (const source of sources) {
+        if (!source.enabled || !source.provides.includes('channels') || source.key.startsWith('playlist:')) continue;
+        if (source.kind !== 'm3u' && source.kind !== 'bundle') continue;
+        const descriptor = await getSourceDescriptor(source.key);
+        const url = descriptor?.fetch.url;
+        if (descriptor && url && !inputs.has(url)) inputs.set(url, descriptor);
+    }
+    return [...inputs.values()];
+}
+
+async function updatePlaylist(source: SourceDescriptor) {
+    const sourceKey = source.id;
+    const url = source.fetch.url!;
     try {
-        emitLog(formatMemorySnapshot('playlist import start', process.memoryUsage(), { source: url }), 'info');
-
-        // Fetch and parse through the m3u adapter, so playlist ingestion uses
-        // the same contract, HTTP client and conditional-request handling as
-        // every other source kind.
+        emitLog(formatMemorySnapshot('playlist import start', process.memoryUsage(), { source: source.label }), 'info');
         registerBuiltInAdapters();
-        const adapter = getAdapter('m3u');
-        if (!adapter?.fetchLineup) {
-            throw new Error('No m3u adapter registered');
-        }
-
-        const ctx = createAdapterContext(sourceKey);
+        const adapter = getAdapter(source.kind);
+        if (!adapter?.fetchLineup) throw new Error('No playlist adapter registered');
 
         // Cache existing channel state so user settings (enabled, EPG matches,
         // channel numbers) survive the refresh.
         const currentData = await db.execute("SELECT id, name, url, enabled, matched_epg_id, match_type, channel_number, source_url, tvg_id FROM channels");
         const indexes = buildPlaylistImportIndexes(currentData.rows as any[], url);
+        const ctx = createAdapterContext(sourceKey, {
+            useValidators: source.fetch.conditional !== false,
+            readValidators: currentData.rows.some(row => row.source_url === url)
+        });
 
         // Rows stream into staging and are swapped in only once the whole
         // playlist has parsed. The previous implementation deleted this
@@ -2822,15 +2919,7 @@ async function updatePlaylist(url: string) {
             pendingRows = [];
         };
 
-        for await (const item of adapter.fetchLineup({
-            id: sourceKey,
-            kind: 'm3u',
-            label: url,
-            provides: ['channels'],
-            enabled: true,
-            priority: 0,
-            fetch: { url, timeoutMs: 30000 }
-        }, ctx)) {
+        for await (const item of adapter.fetchLineup(source, ctx)) {
             const record = createPlaylistChannelRecord({
                 name: item.name,
                 url: item.url,
@@ -2864,18 +2953,11 @@ async function updatePlaylist(url: string) {
         }
 
         const swap = await commitChannelStaging(url);
-        if (!swap.swapped) {
-            await recordSourceSync(sourceKey, {
-                rows: swap.previousRows,
-                status: swap.previousRows > 0 ? 'success' : 'empty',
-                error: swap.reason
-            });
-            emitLog(`Playlist import kept previous channels: ${swap.reason}`, 'warning');
-            return swap.previousRows;
-        }
+        if (!swap.swapped) throw new Error(swap.reason || 'Import kept previous channels');
+        if (count > 0) await ctx.commitValidators();
 
         await recordSourceSync(sourceKey, { rows: count, status: count > 0 ? 'success' : 'empty' });
-        emitLog(formatMemorySnapshot('playlist import complete', process.memoryUsage(), { source: url, imported: count }), 'info');
+        emitLog(formatMemorySnapshot('playlist import complete', process.memoryUsage(), { source: source.label, imported: count }), 'info');
         emitLog(`Updated playlist. Total channels: ${count}`, "success");
         return count;
     } catch (e: any) {
@@ -3039,7 +3121,9 @@ app.get('/api/stats', async (req, res) => {
                         WHERE COALESCE(m.epg_id,c.matched_epg_id,'') <> '' AND c.enabled = 1`),
             db.execute("SELECT COUNT(*) as c FROM epg_programs"),
             db.execute("SELECT COUNT(DISTINCT channel_id) as c FROM epg_programs"),
-            db.execute("SELECT COUNT(*) as c FROM channel_grab_status WHERE auto_disabled = 1"),
+            db.execute(`SELECT COUNT(*) as c FROM channels c LEFT JOIN manual_overrides m ON m.channel_id=c.id
+                        JOIN channel_grab_status g ON g.xmltv_id=COALESCE(m.epg_id,c.matched_epg_id)
+                        WHERE c.enabled=0 AND g.auto_disabled=1`),
             db.execute("SELECT COUNT(*) as c FROM tvmaze_cache"),
             db.execute("SELECT COUNT(*) as c FROM epg_programs WHERE enriched = 1")
         ]);
@@ -3069,10 +3153,11 @@ app.get('/api/stats', async (req, res) => {
 // No auth required so the dashboard can show the empty-state prompt before login.
 app.get('/api/has-data', async (req, res) => {
     try {
-        const [ch, prog, playlistUrls, grabTs, sourceTs] = await Promise.all([
+        const [ch, prog, playlistSources, grabTs, sourceTs] = await Promise.all([
             db.execute("SELECT COUNT(*) as c FROM channels"),
             db.execute("SELECT COUNT(*) as c FROM epg_programs"),
-            getConfiguredPlaylistUrls(),
+            db.execute(`SELECT 1 FROM sources WHERE enabled = 1 AND kind IN ('m3u','bundle')
+                        AND provides LIKE '%channels%' LIMIT 1`),
             db.execute("SELECT MAX(timestamp) as ts FROM grab_logs WHERE success = 1"),
             db.execute("SELECT MAX(last_sync_at) as ts FROM sources WHERE enabled = 1 AND provides LIKE '%guide%' AND last_sync_status IN ('success', 'empty')")
         ]);
@@ -3083,7 +3168,7 @@ app.get('/api/has-data', async (req, res) => {
         res.json({
             hasChannels: Number(ch.rows[0].c) > 0,
             hasPrograms: Number(prog.rows[0].c) > 0,
-            hasPlaylist: playlistUrls.length > 0,
+            hasPlaylist: playlistSources.rows.length > 0,
             lastGuideAt,
             isEmpty: Number(ch.rows[0].c) === 0 && Number(prog.rows[0].c) === 0
         });
@@ -3185,9 +3270,9 @@ c.id, c.name, c.group_title, c.url, c.tvg_id, c.tvg_logo, c.channel_number,
         const displayRows = dedupeChannelsForDisplay(channelsRes.rows as any[]);
 
         // Collect all EPG IDs to fetch programs in one query
-        const epgIds = displayRows
-            .map(c => c.effective_epg_id)
-            .filter(Boolean) as string[];
+        const epgIds = [...new Set(displayRows
+            .map(c => String(c.effective_epg_id || ''))
+            .filter(Boolean))];
 
         // Get programs in the time window for all channels
         const programsMap = new Map<string, any[]>();

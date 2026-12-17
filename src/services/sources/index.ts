@@ -36,6 +36,7 @@ export function registerBuiltInAdapters(): void {
  */
 export interface SourceContext extends AdapterContext {
     readonly lastFetchNotModified: boolean;
+    commitValidators(): Promise<void>;
 }
 
 /**
@@ -51,15 +52,19 @@ export interface ContextOptions {
      * nothing — the source would look empty immediately after being added.
      */
     useValidators?: boolean;
+    readValidators?: boolean;
 }
 
 export function createAdapterContext(sourceKey: string, options: ContextOptions = {}): SourceContext {
     const useValidators = options.useValidators !== false;
     let notModified = false;
+    // Response headers arrive before a streamed body is parsed. Publishing
+    // them early can make a failed import return 304 on every subsequent run.
+    let pending: { etag: string | null; lastModified: string | null } | undefined;
 
     return {
         fetch: async (url, fetchOptions = {}) => {
-            const stored = useValidators
+            const stored = useValidators && options.readValidators !== false
                 ? await loadValidators(sourceKey)
                 : { etag: null, lastModified: null };
 
@@ -71,15 +76,12 @@ export function createAdapterContext(sourceKey: string, options: ContextOptions 
             notModified = result.notModified;
 
             if (useValidators && !result.notModified) {
-                await saveValidators(sourceKey, {
-                    etag: result.etag ?? null,
-                    lastModified: result.lastModified ?? null
-                });
+                pending = { etag: result.etag ?? null, lastModified: result.lastModified ?? null };
             }
             return result;
         },
         fetchStream: async (url, fetchOptions = {}) => {
-            const stored = useValidators
+            const stored = useValidators && options.readValidators !== false
                 ? await loadValidators(sourceKey)
                 : { etag: null, lastModified: null };
 
@@ -91,15 +93,16 @@ export function createAdapterContext(sourceKey: string, options: ContextOptions 
             notModified = result.notModified;
 
             if (useValidators && !result.notModified) {
-                await saveValidators(sourceKey, {
-                    etag: result.etag ?? null,
-                    lastModified: result.lastModified ?? null
-                });
+                pending = { etag: result.etag ?? null, lastModified: result.lastModified ?? null };
             }
             return result;
         },
         log: (message, level = 'info') => emitLog(message, level),
         credentials: null,
+        async commitValidators() {
+            if (pending) await saveValidators(sourceKey, pending);
+            pending = undefined;
+        },
         get lastFetchNotModified() { return notModified; }
     };
 }

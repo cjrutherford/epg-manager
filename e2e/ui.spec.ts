@@ -443,6 +443,17 @@ test.describe('Watch TV Interface', () => {
     const programs = page.locator('.guide-program');
     await expect(programs.first()).toBeVisible();
 
+    // A complete one-hour programme spans two half-hour slots at every scale.
+    for (const width of [390, 1280, 1920]) {
+      await page.setViewportSize({width, height: 900});
+      await expect.poll(() => page.evaluate(() => {
+        const slot = document.querySelector('.timeline-block')?.getBoundingClientRect().width;
+        const rows = Array.from(document.querySelectorAll('.guide-program:not(.placeholder-prog)'));
+        return !!slot && rows.some(row => Math.abs(row.getBoundingClientRect().width - 2 * slot) < 1);
+      })).toBe(true);
+      await expect(page.locator('.guide-program.on-air').first()).toBeVisible();
+    }
+
     // Verify there are no icon provider errors
     const iconErrors = errors.filter(err => err.includes('icon has not been provided'));
     expect(iconErrors).toHaveLength(0);

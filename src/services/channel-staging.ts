@@ -57,20 +57,13 @@ export async function stageChannelRows(rows: PlaylistChannelRow[]): Promise<numb
         row.match_type
     ]));
 
-    await db.execute('BEGIN TRANSACTION');
-    try {
-        await db.execute({
-            sql: `INSERT INTO channels_staging
-                    (id, name, tvg_id, tvg_name, tvg_logo, group_title, url, source_url,
-                     channel_number, enabled, matched_epg_id, match_type)
-                  VALUES ${placeholders}`,
-            args
-        });
-        await db.execute('COMMIT');
-    } catch (e) {
-        try { await db.execute('ROLLBACK'); } catch (_) { /* nothing to roll back */ }
-        throw e;
-    }
+    await db.execute({
+        sql: `INSERT INTO channels_staging
+                (id, name, tvg_id, tvg_name, tvg_logo, group_title, url, source_url,
+                 channel_number, enabled, matched_epg_id, match_type)
+              VALUES ${placeholders}`,
+        args
+    });
 
     return rows.length;
 }
@@ -99,28 +92,20 @@ export async function commitChannelStaging(
         };
     }
 
-    await db.execute('BEGIN TRANSACTION');
     try {
-        await db.execute({
-            sql: 'DELETE FROM channels WHERE source_url = ?',
-            args: [sourceUrl]
-        });
-        await db.execute({
-            sql: `INSERT OR REPLACE INTO channels
+        // One libSQL write transaction. A concurrently imported ID must
+        // abort this swap, never replace a different playlist's channel.
+        await db.batch([
+            {sql: 'DELETE FROM channels WHERE source_url = ?', args: [sourceUrl]},
+            {sql: `INSERT INTO channels
                     (id, name, tvg_id, tvg_name, tvg_logo, group_title, url, source_url,
                      channel_number, enabled, matched_epg_id, match_type)
                   SELECT id, name, tvg_id, tvg_name, tvg_logo, group_title, url, source_url,
                          channel_number, enabled, matched_epg_id, match_type
-                  FROM channels_staging WHERE source_url = ?`,
-            args: [sourceUrl]
-        });
-        await db.execute({
-            sql: 'DELETE FROM channels_staging WHERE source_url = ?',
-            args: [sourceUrl]
-        });
-        await db.execute('COMMIT');
+                  FROM channels_staging WHERE source_url = ?`, args: [sourceUrl]},
+            {sql: 'DELETE FROM channels_staging WHERE source_url = ?', args: [sourceUrl]}
+        ], 'write');
     } catch (e: any) {
-        try { await db.execute('ROLLBACK'); } catch (_) { /* nothing to roll back */ }
         return { staged, swapped: false, previousRows, reason: `swap failed: ${e.message}` };
     }
 

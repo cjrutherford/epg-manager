@@ -1,0 +1,52 @@
+<section class="glass-card scan">
+    <div class="line">
+        <div>
+            <h2>{{report.running ? 'Checking streams' : report.total ? (report.completed === report.total ? 'Scan complete' : 'Scan stopped') : 'Check live streams'}}</h2>
+            <p>{{report.total ? report.completed + ' of ' + report.total + ' checked · ' : ''}}Checks public streams for media. Channel settings stay unchanged.</p>
+        </div>
+        @if (report.running) {
+            <button class="btn btn-secondary" [disabled]="busy" (click)="load(api.stopScan(), true)">Stop scan</button>
+        } @else {
+            <button class="btn btn-primary" [disabled]="busy || !rows.length" (click)="scan()">Scan {{query.trim() || filter !== 'all' ? 'filtered' : 'enabled'}} ({{rows.length}})</button>
+        }
+    </div>
+    @if (report.total) {
+        <progress aria-label="Channels checked" [max]="report.total" [value]="report.completed"></progress>
+    }
+    @if (error) {
+        <div role="alert">{{error}} <button class="btn btn-secondary" (click)="load(api.streamReport())">Refresh status</button></div>
+    }
+</section>
+<div class="tools">
+    <input type="search" class="themed-input" placeholder="Channel, number or group" aria-label="Search enabled streams" [(ngModel)]="query" (ngModelChange)="refresh()">
+    <div class="filters" role="group" aria-label="Stream health">
+        @for (key of filters; track key) {
+            <button [attr.aria-pressed]="filter === key" (click)="filter=key; refresh()">{{key}} <b>{{counts[key]}}</b></button>
+        }
+    </div>
+</div>
+<section class="glass-card list" aria-label="Enabled streams">
+    @for (ch of rows.slice(page*size, (page+1)*size); track ch.id) {
+        @let result = results.get(ch.id);
+        <article>
+            <div class="station"><strong>{{ch.name}}</strong><small>{{ch.number ? '#' + ch.number + ' · ' : ''}}{{ch.group || 'Uncategorized'}}</small></div>
+            <div class="health"><strong [class]="result?.state || 'unchecked'">{{result?.state || 'Unchecked'}}</strong>
+                @if (result) { <small>{{result.reason}}</small> }
+            </div>
+            <small class="stamp">{{result ? (result.checkedAt | date:'MMM d, HH:mm') : 'Awaiting scan'}}
+                @if (result) { <small>{{result.latencyMs}} ms</small> }
+            </small>
+            <button class="btn btn-secondary" [disabled]="report.running || busy" [attr.aria-label]="'Check ' + ch.name" (click)="scan(ch)">{{result ? 'Retest' : 'Check'}}</button>
+        </article>
+    } @empty { <p role="status">No enabled channels match this view.</p> }
+</section>
+<div class="line foot">
+    <p>Last result per channel since server restart. A sample can’t confirm continuous playback.</p>
+    @if (rows.length > size) {
+        <div class="pages">
+            <button class="btn btn-secondary" [disabled]="page === 0" (click)="page=page-1">Previous</button>
+            <span>{{page*size+1}}–{{(page+1)*size > rows.length ? rows.length : (page+1)*size}} of {{rows.length}}</span>
+            <button class="btn btn-secondary" [disabled]="(page+1)*size >= rows.length" (click)="page=page+1">Next</button>
+        </div>
+    }
+</div>

@@ -1,0 +1,56 @@
+<dialog #panel class="theme-menu" aria-labelledby="appearance-title" (cancel)="$event.preventDefault(); cancel()"
+    (click)="$event.target === panel && cancel()" (keydown)="$event.stopPropagation()">
+    <div class="sheet">
+        <header>
+            <div><h2 id="appearance-title">Appearance</h2><p>Personalize Watch and Admin on this device.</p></div>
+            <button type="button" aria-label="Close appearance" class="close" (click)="cancel()"><lucide-icon name="x" class="icon"/></button>
+        </header>
+        <div class="columns">
+            <section>
+                <h3>Presets</h3>
+                <div class="presets">
+                    @for (theme of themes.getThemes(); track theme.key) {
+                        <button class="preset" type="button" [attr.aria-pressed]="themes.getCurrentThemeKey() === theme.key"
+                            [title]="theme.description || theme.name" (click)="choose(theme.key)">
+                            <span class="chip" [style.background]="theme.bgColor" [style.color]="theme.primaryColor"></span>
+                            {{theme.name}}
+                            @if (themes.getCurrentThemeKey() === theme.key) { <lucide-icon name="check" class="icon"/> }
+                        </button>
+                    }
+                </div>
+            </section>
+            <section class="editor">
+                <h3>Custom palette</h3>
+                <div class="modes">
+                    @for (mode of modes; track mode) {
+                        <button type="button" [attr.aria-pressed]="draft.mode === mode" (click)="update({mode})">{{mode}}</button>
+                    }
+                </div>
+                @for (key of fields; track key) {
+                    <div class="color-row" [class.editing]="field === key">
+                        <input type="color" [attr.aria-label]="key + ' color'" [value]="pattern.test(draft[key]) ? draft[key] : '#000000'"
+                            (focus)="field=key" (input)="color(key,$any($event.target).value)">
+                        <label [for]="'hex-'+key">{{key === 'accent' ? 'Accent' : 'Complement'}}</label>
+                        <input [id]="'hex-'+key" class="hex" [attr.aria-label]="key + ' hex'" maxlength="7" autocomplete="off"
+                            [value]="draft[key]" [attr.aria-invalid]="!pattern.test(draft[key])"
+                            (focus)="field=key" (input)="color(key,$any($event.target).value)">
+                    </div>
+                }
+                <div class="swatches" role="group" [attr.aria-label]="'Quick colors for ' + field">
+                    @for (swatch of swatches; track swatch) {
+                        <button type="button" [style.--swatch]="swatch" [attr.aria-label]="'Set ' + field + ' to ' + swatch"
+                            [attr.aria-pressed]="draft[field] === swatch" (click)="color(field,swatch)"></button>
+                    }
+                </div>
+                <div class="sample" aria-label="Palette preview">
+                    <strong>Live TV</strong><span>Programme guide</span>
+                </div>
+                <p role="status">{{ !valid(draft) ? 'Use six hex digits, like #58DECE.' : adjusted ? 'Shades adjusted for readable contrast.' : 'Changes preview live until saved.' }}</p>
+                <div class="actions">
+                    <button type="button" class="btn btn-secondary" (click)="cancel()">Cancel</button>
+                    <button type="button" class="btn btn-primary" [disabled]="!valid(draft)" (click)="choose('custom')">Save palette</button>
+                </div>
+            </section>
+        </div>
+    </div>
+</dialog>

@@ -1,6 +1,6 @@
 <h1 class="sr-only">Tuner Daemon — Watch live TV</h1>
 
-@if (!isPopoutMode && (isOffline || serverUnreachable || guideIsStale || guideIsMissing)) {
+@if (!phone && !isPopoutMode && (isOffline || serverUnreachable || guideIsStale || guideIsMissing)) {
 <div class="watch-notice" [class.watch-notice--warning]="!isOffline && !serverUnreachable" role="status">
   <lucide-icon [name]="isOffline ? 'wifi-off' : 'triangle-alert'" class="icon"></lucide-icon>
   @if (isOffline) {
@@ -107,6 +107,11 @@
     </div>
   </div>
 } @else {
+  @if (phone) {
+    <app-phone-watch [watch]="this">
+      <video #videoPlayer playsinline controls [hidden]="!localVideo" (ended)="backToLive()"></video>
+    </app-phone-watch>
+  } @else {
   <!-- Top Bar -->
   <header class="topbar" [class.ui-hidden]="!userActive && !guideOpen">
     <div class="topbar-left">
@@ -119,42 +124,8 @@
         />
         <span>Tuner Daemon</span>
       </div>
-      <!-- @if (currentChannel) {
-        <div class="now-playing-bar">
-            <span class="np-channel">{{ currentChannel.name }}</span>
-            <span class="np-program">{{ activeProgram?.title ? '• ' +
-                activeProgram.title : '' }}</span>
-            @if (currentRecording) {
-            <span class="rec-badge-top">🔴 REC</span>
-            }
-        </div>
-        } -->
     </div>
-    <div class="topbar-center">
-      <!-- Guide layout cycle button -->
-      <!-- @if (guideOpen) {
-        <button
-          class="icon-btn layout-btn"
-          [class.active]="guideOpen"
-          (click)="cycleGuideLayout()"
-          [title]="'Guide Layout: ' + guideLayout"
-        >
-          <lucide-icon
-            [name]="guideLayoutIcon"
-            class="icon"
-            stroke-width="2"
-          ></lucide-icon>
-        </button>
-      }
-      <button
-        class="icon-btn"
-        [class.active]="guideOpen"
-        (click)="toggleGuide()"
-        title="Toggle Guide (G)"
-      >
-        <lucide-icon name="list" class="icon"></lucide-icon>
-      </button> -->
-    </div>
+    <div class="topbar-center"></div>
     <div class="topbar-right">
       <!-- Playback Actions -->
       <div class="topbar-group"></div>
@@ -196,7 +167,7 @@
             [class.active]="themePickerOpen"
             (click)="toggleThemePicker($event)"
             [attr.aria-expanded]="themePickerOpen"
-            aria-haspopup="true"
+            aria-haspopup="dialog"
             title="Change Theme"
           >
             <lucide-icon name="palette" class="icon"></lucide-icon>
@@ -212,6 +183,7 @@
       </div>
     </div>
   </header>
+  }
 
   @if (dvrOpen) {
     <aside class="recordings-library glass-card">
@@ -553,6 +525,7 @@
     </app-modal>
   }
 
+  @if (!phone) {
   <!-- ── No-data empty state ─────────────────────────────────────────── -->
   @if (isEmpty) {
     <div class="watch-empty-state">
@@ -687,7 +660,7 @@
           <button
             class="vol-btn"
             (click)="togglePictureInPicture()"
-            title="Popout / Picture-in-Picture"
+            aria-label="Picture-in-picture mini player" title="Picture-in-picture mini player"
           >
             <lucide-icon name="picture-in-picture-2" class="icon"></lucide-icon>
           </button>
@@ -1168,10 +1141,7 @@
             ) {
               <div
                 class="time-indicator"
-                [style.left.px]="
-                  ((currentTimeMs - guideStartMs) * 200) / (30 * 60 * 1000) +
-                  200
-                "
+                [style.--elapsed-slots]="(currentTimeMs - guideStartMs) / 1800000"
               ></div>
             }
           </div>
@@ -1233,6 +1203,7 @@
                       <div
                         class="guide-program"
                         [class.placeholder-prog]="prog.isPlaceholder"
+                        [class.on-air]="!prog.isPlaceholder && prog._startMs <= currentTimeMs && prog._stopMs > currentTimeMs"
                         [style.left]="prog._left"
                         [style.width]="prog._width"
                         [title]="prog.title"
@@ -1332,6 +1303,7 @@
                     <div
                       class="guide-program"
                       [class.placeholder-prog]="prog.isPlaceholder"
+                      [class.on-air]="!prog.isPlaceholder && prog._startMs <= currentTimeMs && prog._stopMs > currentTimeMs"
                       [style.left]="prog._left"
                       [style.width]="prog._width"
                       [title]="prog.title"
@@ -1381,6 +1353,7 @@
     }
   </div>
 
+  }
   <!-- Program Tooltip -->
   @if (tooltip.visible && tooltip.program) {
     <div

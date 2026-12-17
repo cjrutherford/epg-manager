@@ -1,3 +1,4 @@
+import { readStreamOverrides, streamSource, playlistSource } from './stream-overrides';
 import { rebrandedGuide, GuideNameIndex, guideCountry, streamCountry, conflictingFeed } from './guide-matching';
 import { persistProgrammes } from './sources/adapters/xmltv';
 import axios from 'axios';
@@ -53,8 +54,8 @@ async function ensureIptvOrgCache(): Promise<IptvOrgCache> {
         JOIN sources es ON es.key = esc.source_key
         WHERE es.enabled = 1
         AND es.grab_capable = 1
-        AND esc.site IS NOT NULL
-        AND esc.site_id IS NOT NULL
+        AND esc.site <> ''
+        AND esc.site_id <> ''
     `)).rows;
     const guideChannels = (await db.execute(`
         SELECT
@@ -85,7 +86,12 @@ async function ensureIptvOrgCache(): Promise<IptvOrgCache> {
     };
     for (const row of matchChannels) {
         const xmltvId = String(row.xmltv_id);
-        idMap.set(xmltvId.toLowerCase(), row);
+        // A reviewed source mapping applies only to its selected lineup row.
+        if (!row.grab_capable && xmltvId.startsWith('lineup:')) {
+            idMap.set(xmltvId, row);
+            continue;
+        }
+        if (!idMap.has(xmltvId.toLowerCase()) || row.grab_capable) idMap.set(xmltvId.toLowerCase(), row);
 
         const baseId = normalizeId(xmltvId);
         index(normalizedIdMap, baseId, row);
@@ -521,7 +527,10 @@ export function chooseMatch(options: RankedMatch[], tvgId: string) {
     const [first, second] = ranked;
     if (!first) return { match: null, reason: 'No candidate' };
     const winner = exact || first;
-    if (!exact && (first.score < 0.58 || (second && first.score - second.score < 0.05))) {
+    // A similar display name alone cannot identify an untagged stream
+    // (e.g. PBS Food and SBS Food). Keep the suggestion visible for review.
+    const nameOnlyGuess = !tvgId && first.reason.startsWith('Fuzzy Name Match');
+    if (!exact && (nameOnlyGuess || first.score < 0.58 || (second && first.score - second.score < 0.05))) {
         const evidence = ranked.slice(0, 2).map(r =>
             r.candidate.xmltv_id + ' (' + r.score.toFixed(2) + ', ' + r.reason + ')');
         return { match: null, reason: 'Review: ' + evidence.join(' / ') };
@@ -546,7 +555,10 @@ export async function matchChannelsToIptvOrg(
         emitLog("No channels found in database to match.", "warning");
         return 0;
     }
-    const matchingChannels = dbChannels;
+    const matchingChannels = [...dbChannels].sort((a,b) =>
+        Number(a.channel_number || 0) - Number(b.channel_number || 0) || String(a.id).localeCompare(String(b.id)));
+    const assigned = new Set<number>();
+    const groupEnds = new Map<string, number>();
     // Identical guide IDs may serve multiple playlist rows. Write every row
     // (including its own override) and deduplicate downloads in PipelineQueue.
 
@@ -579,11 +591,13 @@ export async function matchChannelsToIptvOrg(
 
     if (numberingMode === 'auto-group') {
         const categories = [...new Set(dbChannels.map(c => String(c.group_title || 'Uncategorized')))].sort();
-        let currentBlock = 100;
-        for (const cat of categories) {
-            categoryNextNumber.set(cat, currentBlock);
-            currentBlock += 100;
-        }
+        // Keep every category's historical first block. Put extra rows
+        // beyond the last block so a large group cannot renumber its peers.
+        categories.forEach((cat, i) => {
+            categoryNextNumber.set(cat, (i + 1) * 100);
+            groupEnds.set(cat, (i + 2) * 100);
+        });
+        nextNumber = (categories.length + 1) * 100;
     } else if (numberingMode === 'custom-ranges') {
         for (const [cat, startNum] of Object.entries(customRanges)) {
             categoryNextNumber.set(cat, Number(startNum) || 100);
@@ -630,7 +644,10 @@ export async function matchChannelsToIptvOrg(
         };
 
         const override = String(overrides.get(ch.id) || '');
-        if (tvgId && idMap.has(tvgId)) {
+        const mapped = idMap.get('lineup:' + encodeURIComponent(String(ch.id)));
+        if (mapped) {
+            candidates.set(mapped.xmltv_id, {candidate: mapped, score: 1, reason: 'Reviewed XMLTV mapping'});
+        } else if (tvgId && idMap.has(tvgId)) {
             addCandidate(idMap.get(tvgId), 'exact_id');
         } else if (!override) {
             // 2. Normalized tvg-id match
@@ -697,6 +714,13 @@ export async function matchChannelsToIptvOrg(
                     nextNumber += 100;
                 }
                 channelNumber = categoryNextNumber.get(group)!;
+                if (channelNumber === groupEnds.get(group)) {
+                    channelNumber = nextNumber;
+                    nextNumber += 100;
+                    groupEnds.set(group, nextNumber);
+                }
+                while (assigned.has(channelNumber)) channelNumber++;
+                assigned.add(channelNumber);
                 categoryNextNumber.set(group, channelNumber + 1);
             } else {
                 if (!channelNumber) channelNumber = nextNumber++;
@@ -706,7 +730,7 @@ export async function matchChannelsToIptvOrg(
         // Batch DB writes
         if (matched) {
             matchedCount++;
-            if (onMatch && matchedEpgId && ch.enabled === 1 && bestMatch?.grab_capable) {
+            if (onMatch && matchedEpgId && ch.enabled === 1) {
                 pendingGrabIds.push(matchedEpgId);
                 if (pendingGrabIds.length >= GRAB_BATCH_SIZE) {
                     await onMatch([...pendingGrabIds]);
@@ -821,6 +845,7 @@ export async function generatePlaylistAndEpg(): Promise<{ playlistCount: number,
         FROM channels c
         LEFT JOIN manual_overrides mo ON c.id = mo.channel_id
         WHERE c.enabled = 1
+        ORDER BY c.channel_number, c.id
     `)).rows;
 
     // Only matched channels go into M3U (for player compatibility)
@@ -830,12 +855,14 @@ export async function generatePlaylistAndEpg(): Promise<{ playlistCount: number,
 
     // Generate M3U (only matched channels)
     let m3u = "#EXTM3U\n";
+    const overrides = readStreamOverrides();
     for (const r of matchedChannels) {
+        const source = streamSource(String(r.id), String(r.url), overrides);
         const logo = r.tvg_logo ? getText(String(r.tvg_logo)) : '';
         const group = r.group_title ? getText(String(r.group_title)) : '';
         const chNum = r.channel_number ? ` tvg-chno="${r.channel_number}"` : '';
         const epgId = String(r.effective_epg_id);
-        m3u += `#EXTINF:-1 tvg-id="${epgId}"${chNum} tvg-logo="${logo}" group-title="${group}",${getText(String(r.name))}\n${r.url}\n`;
+        m3u += `#EXTINF:-1 tvg-id="${epgId}"${chNum} tvg-logo="${logo}" group-title="${group}",${getText(String(r.name))}\n${playlistSource(source)}\n`;
     }
     // Written through a temp file and renamed: a player fetching /playlist.m3u
     // mid-rebuild used to receive whatever had been flushed so far.
@@ -856,7 +883,7 @@ export async function generatePlaylistAndEpg(): Promise<{ playlistCount: number,
 
     let epgProgramCount = 0;
 
-    if (allEpgIds.length > 0) {
+    {
         emitLog(`Generating epg.xml for ${allEpgIds.length} channels (all enabled)...`, "info");
 
         // The id set goes into a table rather than being interpolated into the
@@ -884,7 +911,10 @@ export async function generatePlaylistAndEpg(): Promise<{ playlistCount: number,
             const epgChannelMap = new Map(epgChannelsData.rows.map(c => [String(c.id), c]));
 
             // Write all channel entries - use epg_channels data if available, otherwise use playlist data
+            const writtenIds = new Set<string>();
             for (const ch of epgChannelList) {
+                if (writtenIds.has(String(ch.id))) continue;
+                writtenIds.add(String(ch.id));
                 const epgData = epgChannelMap.get(String(ch.id));
                 const displayName = epgData?.display_name || ch.name;
                 const icon = epgData?.icon || ch.logo;
@@ -914,9 +944,13 @@ export async function generatePlaylistAndEpg(): Promise<{ playlistCount: number,
                                tc.genres as tvmaze_genres,
                                tc.rating as tvmaze_rating
                         FROM epg_programs p
-                        LEFT JOIN tvmaze_cache tc ON p.tmdb_id = tc.tvmaze_id
+                        LEFT JOIN (
+                            SELECT tvmaze_id, genres, rating, ROW_NUMBER() OVER (
+                                PARTITION BY tvmaze_id ORDER BY cached_at DESC, rowid DESC
+                            ) AS preference FROM tvmaze_cache WHERE tvmaze_id IS NOT NULL
+                        ) tc ON p.tmdb_id = tc.tvmaze_id AND tc.preference = 1
                         WHERE p.channel_id IN (SELECT id FROM export_channel_ids)
-                        ORDER BY p.channel_id, p.start, p.title
+                        ORDER BY p.channel_id, p.start, p.title, p.rowid
                         LIMIT 5000 OFFSET ?
                     `,
                     args: [offset]

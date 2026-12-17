@@ -21,6 +21,8 @@ function feed(id: string, name: string) {
     if (tag && !['US', 'USA', 'WEB', 'UHD', '4K'].includes(tag)) {
         return ({ENGLISH:'EN', SPANISH:'ES', EASTERN:'EAST', WESTERN:'WEST'} as Record<string,string>)[tag] || tag;
     }
+    if (/\b(?:Spanish|Espa[nñ]ol)\b/i.test(name)) return 'ES';
+    if (/\bEnglish\b/i.test(name)) return 'EN';
     return /\b(EAST|WEST)(?:ERN)?\b/i.exec(name)?.[1]?.toUpperCase() || '';
 }
 
@@ -30,7 +32,9 @@ export function conflictingFeed(ch: any, candidate: any): boolean {
     if (requested && offered) return requested !== offered;
     if (requested === 'EAST' || requested === 'WEST') return true;
     if (requested && !offered && ['EN', 'ES'].includes(requested)) {
-        return String(candidate.lang || '').toUpperCase() !== requested;
+        // A translated listing for a generic feed does not establish that
+        // it carries the schedule of a separate language-specific station.
+        return true;
     }
     // A named regional or event feed cannot be inferred from the base ID.
     return !!ch.tvg_id && !!candidate.xmltv_id && (requested !== offered)

@@ -15,8 +15,8 @@ const opts = { now: 1_000, idFactory: ids };
 beforeEach(() => { counter = 0; });
 
 describe('isJobKind', () => {
-    it('accepts the four real kinds', () => {
-        for (const kind of ['full_sync', 'playlist_reload', 'grab', 'rebuild']) {
+    it('accepts the registered kinds', () => {
+        for (const kind of ['full_sync', 'playlist_reload', 'grab', 'guide_refresh', 'rebuild']) {
             expect(isJobKind(kind)).toBe(true);
         }
     });

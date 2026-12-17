@@ -35,7 +35,8 @@ export interface PlaylistChannelRow {
 }
 
 export interface PlaylistImportIndexes {
-  tvgIdMap: Map<string, ExistingChannelRow>;
+  tvgIdMap: Map<string, ExistingChannelRow | null>;
+  streamMap: Map<string, ExistingChannelRow>;
   nameUrlMap: Map<string, ExistingChannelRow>;
   remainingIds: Set<string>;
   usedIds: Set<string>;
@@ -59,24 +60,30 @@ export function buildPlaylistImportIndexes(
   existingRows: ExistingChannelRow[],
   sourceUrl: string
 ): PlaylistImportIndexes {
-  const tvgIdMap = new Map<string, ExistingChannelRow>();
+  const tvgIdMap = new Map<string, ExistingChannelRow | null>();
+  const streamMap = new Map<string, ExistingChannelRow>();
   const nameUrlMap = new Map<string, ExistingChannelRow>();
   const remainingIds = new Set<string>();
 
   for (const row of existingRows) {
-    if (row.tvg_id) {
-      tvgIdMap.set(String(row.tvg_id), row);
-    }
-
-    nameUrlMap.set(normalizePlaylistIdentityKey(String(row.name), String(row.url)), row);
-
+    remainingIds.add(row.id.toLowerCase());
+    const key = normalizePlaylistIdentityKey(row.name, row.url);
     if (row.source_url !== sourceUrl) {
-      remainingIds.add(String(row.id).toLowerCase());
+      if (!nameUrlMap.has(key)) nameUrlMap.set(key, row);
+      continue;
+    }
+    nameUrlMap.set(key, row);
+    const id = row.tvg_id?.trim().toLowerCase();
+    if (id) {
+      // Duplicate provider IDs are only safe to reuse with a stream match.
+      tvgIdMap.set(id, tvgIdMap.has(id) ? null : row);
+      streamMap.set(JSON.stringify([id, row.url]), row);
     }
   }
 
   return {
     tvgIdMap,
+    streamMap,
     nameUrlMap,
     remainingIds,
     usedIds: new Set<string>()
@@ -110,16 +117,15 @@ export function createPlaylistChannelRecord(
   sourceUrl: string,
   fallbackNumber: number
 ): { row: PlaylistChannelRow; existingChannel: ExistingChannelRow | null } {
-  let existingChannel: ExistingChannelRow | null = null;
-
-  if (item.tvgId && indexes.tvgIdMap.has(item.tvgId)) {
-    existingChannel = indexes.tvgIdMap.get(item.tvgId) || null;
-  } else {
-    const key = normalizePlaylistIdentityKey(item.name, item.url);
-    existingChannel = indexes.nameUrlMap.get(key) || null;
-  }
-
-  const baseId = pickBaseChannelId(item, existingChannel);
+  const tvgId = item.tvgId?.trim().toLowerCase();
+  const named = indexes.nameUrlMap.get(normalizePlaylistIdentityKey(item.name, item.url));
+  let existingChannel = indexes.streamMap.get(JSON.stringify([tvgId, item.url]))
+    || (named?.source_url === sourceUrl ? named : null)
+    || indexes.tvgIdMap.get(tvgId) || named || null;
+  if (existingChannel && indexes.usedIds.has(existingChannel.id.toLowerCase())) existingChannel = null;
+  const sameSource = existingChannel?.source_url === sourceUrl;
+  const baseId = sameSource ? existingChannel!.id : pickBaseChannelId(item, existingChannel);
+  if (sameSource) indexes.remainingIds.delete(baseId.toLowerCase());
   let finalId = baseId;
   let suffix = 1;
 

@@ -1,3 +1,4 @@
+import { streamSource, inputHeaders } from './services/stream-overrides';
 /**
  * IPTV DVR Recorder — Server-side recording manager
  * Uses ffmpeg to capture HLS streams to MP4 files.
@@ -456,6 +457,7 @@ async function runRecordingSession(
 
     console.log(`[RECORDER] Starting recording ${recordingId} attempt ${attempt} ("${rec.program_title}", remaining ${durationSec}s)`);
 
+    const source = streamSource(String(rec.channel_id), streamUrl);
     // Spawn ffmpeg with native reconnect switches for HLS/HTTP robustness
     const ffmpeg = spawn('ffmpeg', [
         '-y',
@@ -464,7 +466,8 @@ async function runRecordingSession(
         '-reconnect_at_eof', '0',
         '-reconnect_streamed', '1',
         '-reconnect_delay_max', '10',
-        '-i', streamUrl,
+        ...inputHeaders(source),
+        '-i', source.url,
         '-t', String(durationSec),
         '-c', 'copy',
         '-movflags', '+faststart',

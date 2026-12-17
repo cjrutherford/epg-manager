@@ -11,7 +11,7 @@
  * without a server, a database or a clock.
  */
 
-export const JOB_KINDS = ['full_sync', 'playlist_reload', 'grab', 'rebuild'] as const;
+export const JOB_KINDS = ['full_sync', 'playlist_reload', 'grab', 'guide_refresh', 'rebuild'] as const;
 
 export type JobKind = typeof JOB_KINDS[number];
 
@@ -24,6 +24,7 @@ export const JOB_LABELS: Record<JobKind, string> = {
     full_sync: 'Full sync',
     playlist_reload: 'Playlist reload',
     grab: 'Guide grab',
+    guide_refresh: 'Refresh XMLTV listings',
     rebuild: 'Rebuild output files'
 };
 
@@ -64,7 +65,7 @@ export interface EnqueueOptions {
  * A full sync does everything the narrower jobs do, so queueing a playlist
  * reload or a grab behind one that is already waiting adds nothing.
  */
-const SUBSUMED_BY_FULL_SYNC: JobKind[] = ['playlist_reload', 'grab', 'rebuild'];
+const SUBSUMED_BY_FULL_SYNC: JobKind[] = ['playlist_reload', 'grab', 'guide_refresh', 'rebuild'];
 
 function coalescesWith(pending: QueuedJob, incoming: JobKind): boolean {
     if (pending.kind === incoming) return true;

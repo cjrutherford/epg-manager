@@ -3,7 +3,7 @@
 <main class="login-overlay">
     <div class="login-card glass-card">
         <div class="login-logo">
-            <img src="assets/tuner-daemon-icon.png" alt="Tuner Daemon" class="mascot-brand-img" style="width: 64px; height: 64px; border-radius: 12px; margin-bottom: 8px;">
+            <img src="assets/mascot.jpg" alt="Tuner Daemon" class="mascot-brand-img" style="width: 64px; height: 64px; border-radius: 12px; margin-bottom: 8px;">
             <h1>Tuner Daemon</h1>
             <p>{{ 'login.tagline' | t }}</p>
         </div>
@@ -24,13 +24,17 @@
     <aside id="admin-sidebar" class="sidebar" [class.open]="sidebarOpen" [attr.inert]="isMobile && !sidebarOpen ? '' : null"
         [attr.aria-hidden]="isMobile && !sidebarOpen ? 'true' : null">
         <div class="sidebar-header">
-            <div class="brand-logo" style="display: flex; align-items: center; gap: 10px;">
-                <img src="assets/tuner-daemon-icon.png" alt="Tuner Daemon" style="width: 32px; height: 32px; border-radius: 6px;">
-                <span style="font-weight: 700; letter-spacing: -0.5px;">Tuner Daemon</span>
+            <div class="brand-logo">
+                <img src="assets/mascot.jpg" alt="" width="36" height="36">
+                <span>Tuner Daemon</span>
             </div>
         </div>
 
         <nav class="sidebar-nav" (click)="closeDrawer()">
+            <a routerLink="/watch" class="nav-item nav-item-watch">
+                <lucide-icon name="play" class="icon icon--lg"></lucide-icon>
+                <span>{{ 'nav.watch' | t }}</span>
+            </a>
             <a routerLink="dashboard" routerLinkActive="active" class="nav-item">
                 <lucide-icon name="layout-dashboard" class="icon icon--lg"></lucide-icon>
                 <span>{{ 'nav.dashboard' | t }}</span>
@@ -61,22 +65,19 @@
             <!-- Theme Picker -->
             <div class="sidebar-theme-picker">
                 <button class="nav-item" (click)="toggleThemePicker()" [attr.aria-expanded]="themePickerOpen"
-                    aria-haspopup="true">
+                    aria-haspopup="dialog">
                     <lucide-icon name="palette" class="icon icon--lg"></lucide-icon>
                     <span>{{ 'nav.theme' | t }}</span>
+                    <span class="palette-mark" aria-hidden="true"></span>
                 </button>
                 @if (themePickerOpen) {
-                <app-theme-menu align="left" placement="up" (selected)="themePickerOpen = false" (closed)="themePickerOpen = false"
+                <app-theme-menu (selected)="themePickerOpen = false" (closed)="themePickerOpen = false"
                     (click)="$event.stopPropagation()"></app-theme-menu>
                 }
             </div>
 
             <app-language-menu></app-language-menu>
 
-            <a routerLink="/watch" class="nav-item nav-item-watch">
-                <lucide-icon name="play" class="icon icon--lg"></lucide-icon>
-                <span>{{ 'nav.watch' | t }}</span>
-            </a>
             <button class="nav-item danger" (click)="logout()">
                 <lucide-icon name="log-out" class="icon icon--lg"></lucide-icon>
                 <span>{{ 'nav.logout' | t }}</span>
@@ -92,7 +93,7 @@
                 <lucide-icon name="menu" class="icon icon--lg"></lucide-icon>
             </button>
             <span class="mobile-title" style="display: flex; align-items: center; gap: 8px;">
-                <img src="assets/tuner-daemon-icon.png" alt="Tuner Daemon" style="width: 24px; height: 24px; border-radius: 4px;">
+                <img src="assets/mascot.jpg" alt="Tuner Daemon" style="width: 24px; height: 24px; border-radius: 4px;">
                 <span>Tuner Daemon</span>
             </span>
         </div>

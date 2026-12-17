@@ -15,7 +15,7 @@ function normalizeName(value: unknown): string {
 }
 
 function identityKey(row: DisplayChannelRow): string {
-  const tvgIdentity = normalize(row.effective_epg_id || row.tvg_id);
+  const tvgIdentity = normalize(row.tvg_id);
   if (tvgIdentity) return `tvg:${tvgIdentity}`;
 
   const name = normalizeName(row.name);

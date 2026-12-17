@@ -407,3 +407,14 @@
         text-align: right;
     }
 }
+
+@media (max-width: 920px) {
+    .tab-nav { gap: var(--space-xs); }
+    .tab-nav .tab-btn { flex: 1; padding-inline: var(--space-xs); white-space: normal; }
+}
+@media (max-width: 550px) {
+    .tab-nav .tab-btn { flex-direction: column; text-align: center; line-height: 1.25; }
+}
+.legacy summary { cursor: pointer; color: var(--color-warning); }
+.legacy p { color: var(--text-secondary); margin-block: var(--space-md); }
+.legacy div { display: flex; flex-wrap: wrap; gap: var(--space-md); justify-content: space-between; align-items: center; padding-block: var(--space-sm); border-top: 1px solid var(--border-subtle); }

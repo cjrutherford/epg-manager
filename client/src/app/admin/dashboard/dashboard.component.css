@@ -7,48 +7,57 @@
 }
 
 .signal-panel {
-    padding: clamp(var(--space-2xl), 3vw, var(--space-5xl));
     display: grid;
-    gap: var(--space-lg);
-    align-content: center;
-    background: linear-gradient(110deg, rgba(var(--color-primary-rgb), .08), transparent);
-}
-.signal-label, .signal-value, .signal-footer, .schedule-heading,
-.maintenance, .version-row, .version-number {
-    display: flex;
-    flex-wrap: wrap;
+    grid-template-columns: minmax(118px, .92fr) minmax(175px, 1fr);
     align-items: center;
-    justify-content: space-between;
-    gap: var(--space-md);
+    padding: clamp(var(--space-2xl), 2.3vw, var(--space-5xl));
+    gap: clamp(var(--space-2xl), 2.3vw, var(--space-5xl));
+    background: radial-gradient(ellipse at 15% 80%, rgba(var(--color-secondary-rgb),.11), transparent 68%);
 }
-.signal-label h2, .schedule-heading h3 { margin: 0; font-size: var(--font-xl); }
-.signal-total, .signal-footer, .schedule-heading, .maintenance {
-    font-size: var(--font-sm);
-    color: var(--text-secondary);
+.signal-value {
+    position: relative; justify-self: center; isolation: isolate;
+    width: min(100%, 206px); aspect-ratio: 1; display: flex;
+    flex-direction: column; align-items: center; justify-content: center;
+    container-type: inline-size;
 }
-.signal-value { justify-content: flex-start; align-items: baseline; }
+.signal-value::before, .signal-value::after {
+    content: ''; position: absolute; inset: 0; border-radius: 50%; z-index: -1;
+    background: conic-gradient(var(--color-primary) 0 var(--coverage), var(--border-medium) var(--coverage) 100%);
+    mask: radial-gradient(closest-side, transparent 87%, black 88%);
+}
+.signal-value::after {
+    inset: 9%; background: repeating-conic-gradient(var(--text-muted) 0deg 1deg, transparent 1deg 6deg);
+    mask: radial-gradient(closest-side, transparent 95%, black 96%); opacity: .55;
+}
 .signal-value strong {
-    font: 700 clamp(42px, 5vw, 72px)/1 var(--font-heading);
-    color: var(--color-primary);
-    letter-spacing: -.045em;
+    font: 700 21cqi/1.1 var(--font-heading); letter-spacing: -.06em;
 }
-.signal-value span { font-weight: 600; }
-.signal-track {
-    background: var(--border-medium);
-    height: 26px;
-    mask: repeating-linear-gradient(90deg, black 0 calc(2% - 2px), transparent calc(2% - 2px) 2%);
+.signal-value span {
+    font: 600 clamp(10px, 6cqi, 13px) var(--font-mono); text-transform: uppercase; letter-spacing: .1em;
+    color: var(--color-primary); margin-top: var(--space-2xs);
 }
-.signal-track div { height: 100%; background: var(--color-primary); }
-.signal-footer a, .stat-row a, .run-state {
-    color: var(--color-primary);
-    font-weight: 600;
+.signal-detail h2, .schedule-heading h3 { margin: 0; font-size: var(--font-xl); }
+.signal-detail p, .signal-detail dl, .schedule-heading, .maintenance {
+    font-size: var(--font-sm); color: var(--text-secondary);
 }
-.signal-footer a { display: inline-flex; align-items: center; gap: var(--space-2xs); }
+.signal-detail p { margin: var(--space-2xs) 0 0; }
+.signal-detail dl { display: grid; gap: var(--space-md); margin: var(--space-3xl) 0; }
+.signal-detail dl div, .schedule-heading, .maintenance, .version-row, .version-number {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-md);
+}
+.signal-detail dt::before {
+    content:''; display: inline-block; width: 8px; height: 8px; margin-inline-end: 8px;
+    background: var(--color-primary); border-radius: 50%;
+}
+.signal-detail dl div + div dt::before { background: var(--text-muted); }
+.signal-detail dd { margin: 0; color: var(--text-primary); font: 600 var(--font-md) var(--font-mono); }
+.signal-detail a, .stat-row a, .run-state { color: var(--color-primary); font-weight: 600; }
+.signal-detail a { display: inline-flex; align-items: center; gap: var(--space-2xs); font-size: var(--font-md); min-height: 32px; }
 .action-grid {
     display: grid;
     gap: var(--space-2xs);
     padding: var(--space-lg);
-    border-left: 1px solid var(--border-medium);
+    border-inline-start: 1px solid var(--border-medium);
 }
 button.action-card {
     display: grid;
@@ -56,7 +65,7 @@ button.action-card {
     column-gap: var(--space-lg);
     row-gap: var(--space-2xs);
     align-items: center;
-    text-align: left;
+    text-align: start;
     padding: var(--space-md) var(--space-lg);
     border-radius: var(--radius-md);
     background: transparent;
@@ -79,13 +88,12 @@ button.action-card:disabled { cursor: not-allowed; opacity: .6; }
 .image-name { font-size: var(--font-xs); overflow-wrap: anywhere; }
 .schedule-heading { margin-bottom: var(--space-md); }
 .schedule-heading h3 { color: var(--text-primary); }
-.stat-row { display: flex; gap: var(--space-sm); flex-wrap: wrap; justify-content: space-between; padding-block: 6px; font-size: var(--font-md); }
-@media (max-width: 900px) {
+.stat-row { display: flex; gap: var(--space-sm); flex-wrap: wrap; justify-content: space-between; padding-block: var(--space-xs); font-size: var(--font-md); }
+@media (max-width: 1100px) {
     .guide-console { grid-template-columns: minmax(0, 1fr); }
     .action-grid { border: 0; border-top: 1px solid var(--border-medium); padding: var(--space-md); }
-    .signal-panel { gap: var(--space-lg); }
-    .signal-label { gap: var(--space-xs); }
-    .signal-track { height: 18px; }
+    .signal-panel { grid-template-columns: minmax(135px, .75fr) 1fr; }
+    .signal-value { max-width: 160px; }
     .stat-row { flex-direction: column; gap: var(--space-3xs); }
 }
 
@@ -104,7 +112,16 @@ button.action-card:disabled { cursor: not-allowed; opacity: .6; }
     to { transform: rotate(360deg); }
 }
 
-@media (max-width: 768px) {
+@media (min-width: 769px) and (max-width: 1100px) {
+    .action-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
+    .action-grid .action-card { grid-template-columns: 1fr; align-content: start; gap: var(--space-xs); }
+}
+@media (max-width: 540px) {
+    .signal-panel { grid-template-columns: minmax(0,1fr); gap: var(--space-xl); padding: var(--space-xl); }
+    .signal-detail { display: grid; text-align: center; }
+    .signal-detail a { justify-self: center; }
+    .signal-detail dl { margin: var(--space-lg) 0 var(--space-2xs); }
+    .signal-value { max-width: 136px; }
 }
 
 /* ── Sync Pipeline Visualization ─────────────── */
@@ -377,7 +394,7 @@ button.action-card:disabled { cursor: not-allowed; opacity: .6; }
     display: flex;
     flex-direction: column;
     gap: var(--space-2xs);
-    text-align: left;
+    text-align: start;
     padding: var(--space-lg) var(--space-xl);
     border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle);

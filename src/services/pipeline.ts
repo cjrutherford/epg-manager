@@ -143,7 +143,7 @@ export class PipelineQueue {
             for (const id of chunk) {
                 const options = this.alternatives.get(id);
                 if (options) this.alternatives.set(id, rankMappings(options, guideCountry(id)));
-                if (!options && coverage.get(id)?.current) {
+                if (!options && coverage.get(id)?.complete) {
                     this.alreadyCovered++;
                 } else if (coverage.get(id)?.complete) {
                     this.fresh++;

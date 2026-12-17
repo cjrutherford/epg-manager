@@ -121,7 +121,9 @@ export async function seedFixture(dbDir: string): Promise<void> {
             args: [
                 channel.id,
                 channel.name,
-                `http://fixture.invalid/${channel.id}.m3u8`,
+                channel.id === 'aaa.test' && process.env.E2E_STREAM_URL
+                    ? process.env.E2E_STREAM_URL
+                    : `http://fixture.invalid/${channel.id}.m3u8`,
                 channel.id,
                 `http://fixture.invalid/${channel.id}.png`,
                 channel.group,

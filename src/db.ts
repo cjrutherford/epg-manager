@@ -550,15 +550,8 @@ export async function initDb() {
       args: [dayAgo]
     });
 
-    // Re-enable channels whose failure count dropped below 5
-    await db.execute(`
-      UPDATE channel_grab_status SET auto_disabled = 0 WHERE consecutive_failures < 5 AND auto_disabled = 1
-    `);
-    await db.execute(`
-      UPDATE channels SET enabled = 1 WHERE matched_epg_id IN (
-        SELECT xmltv_id FROM channel_grab_status WHERE auto_disabled = 0
-      ) AND enabled = 0
-    `);
+    // Guide health has no authority over the user's channel switch.
+    // Legacy auto-disabled rows remain available for explicit restoration.
 
     // Clean up site_status failure counts older than 24 hours (decay failure count by 1)
     await db.execute({

@@ -82,3 +82,11 @@ it('flags even an identical provider alias when canonical station IDs disagree',
     expect(decision.match).toBeNull();
     expect(decision.reason).toContain('Different station ID');
 });
+
+it('sends fuzzy matches without a playlist ID to review even with no competing candidate', () => {
+    const candidate = {xmltv_id: 'SBSFood.au@Sydney', name: 'SBS Food'};
+    const scored = calculateMatchScore({name: 'PBS Food'}, candidate, 'fuzzy', 0.14);
+    const decision = chooseMatch([{candidate, ...scored}], '');
+    expect(decision.match).toBeNull();
+    expect(decision.reason).toContain('Review: SBSFood.au@Sydney');
+});

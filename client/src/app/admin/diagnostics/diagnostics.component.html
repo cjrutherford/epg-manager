@@ -1,5 +1,5 @@
 <div class="diagnostics-page">
-    <app-page-header title="Guide &amp; matching" subtitle="Review channel links, missing listings and provider health.">
+    <app-page-header [title]="activeTab === 'streams' ? 'Stream analyzer' : 'Guide &amp; matching'" subtitle="Review channel links, guide coverage and stream health.">
         <button class="btn btn-secondary" [disabled]="loading" (click)="loadAll()">
             <lucide-icon name="refresh-cw" class="icon"></lucide-icon> Refresh
         </button>
@@ -21,10 +21,25 @@
         <button class="tab-btn" [class.active]="activeTab === 'sources'" [attr.aria-pressed]="activeTab === 'sources'" (click)="selectView(filterStatus, 'sources')">
             <lucide-icon name="satellite" class="icon"></lucide-icon> Source reliability
         </button>
+        <button class="tab-btn" [class.active]="activeTab === 'streams'" [attr.aria-pressed]="activeTab === 'streams'" (click)="selectView(filterStatus, 'streams')">
+            <lucide-icon name="activity" class="icon"></lucide-icon> Stream analyzer
+        </button>
     </div>
+    @if (activeTab === 'streams') {
+        <app-stream-analyzer [channels]="analysis.channels"></app-stream-analyzer>
+    }
 
     <!-- TAB 1: MATCH ANALYZER -->
     @if (activeTab === 'matches') {
+    @if (legacyDisabled.length) {
+    <details class="glass-card legacy">
+        <summary>{{legacyDisabled.length}} disabled channels linked to guides previously disabled after failures</summary>
+        <p>Review each channel before enabling it. Several channels may share one guide.</p>
+        @for (ch of legacyDisabled; track ch.id) {
+        <div>{{ch.name}} <button class="btn btn-secondary small-btn" (click)="restoreChannel(ch.id)">Enable channel</button></div>
+        }
+    </details>
+    }
     <div class="stat-grid" role="group" aria-label="Filter channels">
         @for (filter of filters; track filter.key) {
         <app-stat [tone]="filter.tone" [value]="counts[filter.key]" [label]="filter.label"

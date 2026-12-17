@@ -1,0 +1,106 @@
+@let w = watch;
+@let channel = w.currentChannel;
+@let show = w.activeProgram;
+<header>
+  @if (searching) {
+    <lucide-icon name="search"/>
+    <input #search type="search" placeholder="Channel, number or show" aria-label="Search channels and shows"
+      [value]="query" (input)="query=search.value; filter()" (keydown.escape)="closeSearch()">
+    <button (click)="closeSearch()" aria-label="Close search"><lucide-icon name="x"/></button>
+  } @else {
+    <img src="/assets/mascot.jpg" alt=""><strong>TUNER DAEMON</strong>
+    <button (click)="find()" aria-label="Search"><lucide-icon name="search"/></button>
+    <button (click)="w.serverSettingsOpen=true" aria-label="Server connection"><lucide-icon name="server"/></button>
+  }
+</header>
+<main [class.browse]="searching || tab === 'more'">
+  <section class="deck">
+    <div class="screen" #screen>
+      <ng-content/>
+      @if (w.error || (!channel && !w.guideLoading)) {
+        <strong>{{w.error || 'No channels available'}}</strong>
+        <button (click)="channel ? tune(channel) : w.loadGuide()"><lucide-icon name="refresh-cw"/> Retry</button>
+      } @else if (w.isCasting) {
+        <button (click)="w.castService.stopCasting()">Stop casting</button>
+      } @else if (w.guideLoading && !channel) { <span>Opening guide…</span> }
+    </div>
+    <div class="transport">
+      @if (!w.localVideo && !w.isCasting) {
+        <button (click)="control(w.paused ? 'resume' : 'pause')" [disabled]="!channel || !!w.error"
+          [attr.aria-label]="w.paused ? 'Resume playback' : 'Pause playback'">
+          @if (w.paused) { <lucide-icon name="play"/> } @else { <i class="pause"></i> }
+        </button>
+        <button (click)="w.toggleMute()" [attr.aria-label]="w.muted ? 'Unmute' : 'Mute'"><lucide-icon [name]="w.muted ? 'volume-x' : 'volume-2'"/></button>
+        <button class="pip" (click)="w.togglePictureInPicture()" [disabled]="!channel || w.loading || w.paused || !!w.error" aria-label="Mini player">
+          <lucide-icon name="picture-in-picture-2"/>Mini player
+        </button>
+        <button (click)="control('fullscreen')" [disabled]="!channel || !!w.error" aria-label="Fullscreen"><lucide-icon name="maximize"/></button>
+      }
+      @if (w.castAvailable) { <google-cast-launcher></google-cast-launcher> }
+      @if (w.localVideo) { <button (click)="w.backToLive()">Return to live TV</button> }
+    </div>
+    @if (channel) {
+      <div class="now">
+        <button class="summary" (click)="w.playingRecording ? w.backToLive() : schedule=!schedule" [attr.aria-expanded]="schedule">
+          <small><b [class.wait]="w.loading || w.paused || w.error">{{w.error ? 'Offline' : w.loading ? 'Connecting' : w.paused ? 'Paused' : w.playingRecording ? 'DVR' : 'Live'}}</b>
+            {{w.playingRecording ? 'Return to live TV' : channel.channel_number + (show?.title ? '  /  ' + name(channel) : '')}}</small>
+          <strong>{{w.playingRecording || show?.title || name(channel)}}</strong>
+          @if (show && !w.playingRecording) {
+            <span class="timing">{{w.fmtTimeRange(show.start,show.stop)}}<i><em [style.width.%]="w.programProgress(show.start,show.stop)"></em></i></span>
+          }
+        </button>
+        <button class="fav" [class.saved]="w.isFavorite(channel.id)" (click)="favorite(channel)" aria-label="Favorite current channel" [attr.aria-pressed]="w.isFavorite(channel.id)"><lucide-icon name="heart" [strokeWidth]="1.8"/></button>
+        <button (click)="schedule=!schedule" aria-label="Channel schedule"><lucide-icon [name]="schedule ? 'chevron-down' : 'calendar-days'"/></button>
+      </div>
+    }
+  </section>
+  <section class="browser">
+    @if (tab === 'more') {
+      <div class="options">
+        <h2>Settings</h2>
+        <button (click)="w.serverSettingsOpen=true"><lucide-icon name="server"/>Server <span>{{w.serverUrl}}</span></button>
+        <button (click)="w.toggleThemePicker($event)" [attr.aria-expanded]="w.themePickerOpen"><lucide-icon name="palette"/>Appearance</button>
+        @if (w.themePickerOpen) { <app-theme-menu (selected)="w.themePickerOpen=false" (closed)="w.themePickerOpen=false"/> }
+        <div><lucide-icon name="globe"/>Language <app-language-menu/></div>
+        <button (click)="w.openWatchScheduleModal()"><lucide-icon name="calendar-days"/>Schedule recording</button>
+        <a routerLink="/admin"><lucide-icon name="settings"/>Admin dashboard</a>
+      </div>
+    } @else if (schedule && channel) {
+      <div class="options">
+        <button (click)="schedule=false"><lucide-icon name="chevron-left"/>Channel guide</button>
+        @for (p of channel.programs; track $index) {
+          <article><small>{{w.fmtTimeRange(p.start,p.stop)}}</small><h3>{{p.title}}</h3><p>{{p.description}}</p></article>
+        } @empty { <p>No listings for this channel yet.</p> }
+        <button (click)="w.openWatchScheduleModal()"><lucide-icon name="calendar-days"/>Schedule recording</button>
+      </div>
+    } @else {
+      <div class="filters">
+        <button [class.selected]="!category" (click)="category='';filter()">{{tab === 'favorites' ? 'Favorites' : 'All channels'}} <span>{{results.length}}</span></button>
+        @for (group of groups; track group) {
+          <button [class.selected]="category===group" (click)="category=group;filter()">{{group}}</button>
+        }
+      </div>
+      <div class="list" #list (scroll)="scroll(list)">
+        @for (c of results.slice(0,limit); track c.id) {
+          @let current = w.getCurrentProgram(c);
+          <div class="station" [class.tuned]="c.id===channel?.id && !w.playingRecording">
+            <button class="tune" (click)="tune(c)" [attr.aria-current]="c.id===channel?.id">
+              <img [src]="c.logo ? w.resolveUrl(c.logo) : '/assets/mascot.jpg'" loading="lazy" [appImageFallback]="c.name" alt="">
+              <span><strong>{{name(c)}}</strong><span>{{current?.title || tags(c).join(' · ') || 'Live TV'}}</span></span>
+              <small>{{c.channel_number}}</small>
+            </button>
+            <button class="fav" [class.saved]="w.isFavorite(c.id)" [attr.aria-label]="'Favorite '+name(c)" [attr.aria-pressed]="w.isFavorite(c.id)" (click)="favorite(c)"><lucide-icon name="heart" [strokeWidth]="1.8"/></button>
+          </div>
+        } @empty {
+          <div class="empty">{{w.guideLoading ? 'Loading guide…' : query || category ? 'No matching channels' : tab === 'favorites' ? 'Tap a heart to save a channel here.' : 'No channels available'}}</div>
+        }
+      </div>
+    }
+  </section>
+</main>
+<nav aria-label="Watch">
+  <button [class.active]="tab==='live'" (click)="setTab('live')"><lucide-icon name="radio"/>Live TV</button>
+  <button [class.active]="tab==='favorites'" (click)="setTab('favorites')"><lucide-icon name="heart"/>Favorites</button>
+  <button (click)="w.dvrOpen=true;w.loadRecordings()"><lucide-icon name="film"/>Recordings</button>
+  <button [class.active]="tab==='more'" (click)="setTab('more')"><lucide-icon name="settings"/>Settings</button>
+</nav>

@@ -1,5 +1,9 @@
 <div class="dashboard">
-    <app-page-header title="Dashboard" subtitle="Channel coverage, guide updates and system health."></app-page-header>
+    <app-page-header title="Dashboard" subtitle="Monitor your lineup and keep listings up to date.">
+        <a class="btn btn-secondary" routerLink="/admin/diagnostics" [queryParams]="{tab:'streams'}">
+            <lucide-icon name="activity" class="icon"></lucide-icon> Stream analyzer
+        </a>
+    </app-page-header>
 
     @if (hasReliabilityNotice) {
     <div class="reliability-notice" [class.reliability-notice--danger]="!!loadError" role="status">
@@ -46,19 +50,17 @@
 
     <section class="guide-console glass-card" aria-labelledby="guide-title">
         <div class="signal-panel">
-            <div class="signal-label">
-                <h2 id="guide-title">Guide matching</h2>
-                <span class="signal-total">{{ stats?.channels?.enabled || 0 }} enabled channels</span>
-            </div>
-            <div class="signal-value">
+            <div class="signal-value" [style.--coverage]="(matchPercent || 0) + '%'">
                 <strong>{{ matchPercent === null ? '—' : matchPercent + '%' }}</strong>
-                <span>{{ stats?.channels?.matched || 0 }} matched</span>
+                <span>Matched</span>
             </div>
-            <div class="signal-track" aria-hidden="true">
-                <div [style.width.%]="matchPercent || 0"></div>
-            </div>
-            <div class="signal-footer">
-                <span>{{ unmatched }} unmatched</span>
+            <div class="signal-detail">
+                <h2 id="guide-title">Guide matching</h2>
+                <p>{{ (stats?.channels?.enabled || 0) | number }} enabled channels</p>
+                <dl>
+                    <div><dt>Linked to a guide</dt><dd>{{ (stats?.channels?.matched || 0) | number }}</dd></div>
+                    <div><dt>Unmatched</dt><dd>{{ unmatched | number }}</dd></div>
+                </dl>
                 <a routerLink="/admin/diagnostics" [queryParams]="{ filter: unmatched ? 'unmatched' : 'all', enabled: '1' }">
                     {{ unmatched ? 'Review unmatched' : 'Review guide' }}
                     <lucide-icon name="chevron-right" class="icon"></lucide-icon>
@@ -85,7 +87,7 @@
     </section>
 
     <!-- Stats -->
-    <div class="stat-grid">
+    <div class="stat-grid overview">
         <app-stat tone="primary" [value]="stats?.channels?.enabled || 0" label="Enabled channels"
             [detail]="(stats?.channels?.total || 0) + ' in playlist'"></app-stat>
         <app-stat tone="success" [value]="stats?.programs?.total || 0" label="Guide programmes"

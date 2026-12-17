@@ -20,3 +20,8 @@ describe('channel display deduplication', () => {
     expect(rows.map(row => row.id)).toEqual(['a', 'c']);
   });
 });
+
+it('keeps distinct playlist stations that use a shared schedule', () => {
+  const rows = ['east', 'west'].map(id => ({ id, tvg_id:id, effective_epg_id:'network' }));
+  expect(dedupeChannelsForDisplay(rows)).toEqual(rows);
+});

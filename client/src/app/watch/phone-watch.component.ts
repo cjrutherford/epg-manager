@@ -1,0 +1,157 @@
+import { Component, Input, ViewChild, ElementRef, HostListener, ChangeDetectorRef, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { LucideAngularModule } from 'lucide-angular';
+import { ImageFallbackDirective } from '../shared/image-fallback.directive';
+import { LanguageMenuComponent } from '../shared/language-menu.component';
+import { ThemeMenuComponent } from '../shared/theme-menu.component';
+import type { WatchComponent, Channel } from './watch.component';
+import { mobilePlayer } from './mobile-player';
+
+@Component({
+    selector: 'app-phone-watch',
+    standalone: true,
+    schemas: [CUSTOM_ELEMENTS_SCHEMA],
+    imports: [LucideAngularModule, RouterLink, ImageFallbackDirective, LanguageMenuComponent, ThemeMenuComponent],
+    templateUrl: './phone-watch.component.html',
+    styleUrl: './phone-watch.component.css'
+})
+export class PhoneWatchComponent {
+    @Input({required: true}) watch!: WatchComponent;
+    @ViewChild('screen') screen!: ElementRef<HTMLElement>;
+    @ViewChild('list') list?: ElementRef<HTMLElement>;
+    @ViewChild('search') search?: ElementRef<HTMLInputElement>;
+    private resize?: ResizeObserver;
+    private frame = 0;
+    private lastBounds = '';
+    private previousChannels?: Channel[];
+    private wasHidden = false;
+    private wasPip = false;
+    tab: 'live' | 'favorites' | 'more' = 'live';
+    query = '';
+    category = '';
+    searching = false;
+    schedule = false;
+    groups: string[] = [];
+    results: Channel[] = [];
+    limit = 32;
+    private names = new Map<string, string>();
+
+    constructor(private cd: ChangeDetectorRef) {}
+
+    ngAfterViewInit() {
+        this.resize = new ResizeObserver(() => this.position());
+        this.resize.observe(this.screen.nativeElement);
+        this.position();
+    }
+    ngOnDestroy() {
+        this.resize?.disconnect();
+        cancelAnimationFrame(this.frame);
+    }
+    get covered() {
+        const w = this.watch;
+        return w.dvrOpen || w.serverSettingsOpen || w.showWatchScheduleModal || this.tab === 'more'
+            || this.searching || w.localVideo || w.isCasting || !!w.error;
+    }
+    ngDoCheck() {
+        if (this.previousChannels !== this.watch.filteredChannels) {
+            this.previousChannels = this.watch.filteredChannels;
+            this.names.clear();
+            const groups = new Set(this.previousChannels.flatMap(c => this.tags(c)));
+            const preferred = ['News', 'Sports', 'Movies', 'Entertainment', 'Music', 'Kids'];
+            this.groups = [...preferred.filter(g => groups.delete(g)), ...[...groups].sort()];
+            this.filter();
+        }
+        if (this.wasHidden !== this.covered || this.wasPip !== this.watch.nativePip) {
+            this.wasHidden = this.covered;
+            this.wasPip = this.watch.nativePip;
+            this.position();
+        }
+    }
+    @HostListener('window:resize')
+    @HostListener('window:pipexited')
+    position() {
+        cancelAnimationFrame(this.frame);
+        this.frame = requestAnimationFrame(() => {
+            if (this.watch.nativePip || !this.screen) return;
+            const {x, y, width, height} = this.screen.nativeElement.getBoundingClientRect();
+            const bounds = {x, y, width, height, viewport: innerWidth, hidden: this.covered};
+            const key = JSON.stringify(bounds);
+            if (key !== this.lastBounds) {
+                this.lastBounds = key;
+                void mobilePlayer.bounds(bounds);
+            }
+        });
+    }
+    @HostListener('window:phoneback', ['$event'])
+    back(event: Event) {
+        const w = this.watch;
+        if (w.showWatchScheduleModal) w.showWatchScheduleModal = false;
+        else if (w.serverSettingsOpen) w.serverSettingsOpen = false;
+        else if (w.dvrOpen) w.dvrOpen = false;
+        else if (w.themePickerOpen) w.themePickerOpen = false;
+        else if (this.searching) this.closeSearch();
+        else if (this.schedule) this.schedule = false;
+        else if (this.tab !== 'live' || this.category) this.setTab('live');
+        else return;
+        event.preventDefault();
+    }
+
+    tags(c: Channel) {
+        return (c.group_title || '').split(';').map(t => t.trim()).filter(Boolean);
+    }
+    setTab(tab: 'live' | 'favorites' | 'more') {
+        this.tab = tab;
+        this.watch.themePickerOpen = false;
+        this.query = this.category = '';
+        this.schedule = this.searching = false;
+        this.filter();
+    }
+    find() {
+        if (this.tab === 'more') this.setTab('live');
+        this.searching = true;
+        this.schedule = false;
+        requestAnimationFrame(() => this.search?.nativeElement.focus());
+    }
+    closeSearch() {
+        this.searching = false;
+        this.query = '';
+        this.filter();
+    }
+    filter() {
+        const q = this.query.trim().toLowerCase();
+        this.results = this.watch.filteredChannels.filter(c =>
+            (this.tab !== 'favorites' || this.watch.isFavorite(c.id)) &&
+            (!this.category || this.tags(c).includes(this.category)) &&
+            (!q || c.name.toLowerCase().includes(q) || String(c.channel_number).includes(q) ||
+                c.programs?.some(p => p.title?.toLowerCase().includes(q))));
+        const current = this.watch.currentChannel;
+        if (current && !q && !this.searching && this.tab === 'live') {
+            const i = this.results.indexOf(current);
+            if (i > 0) this.results.unshift(...this.results.splice(i, 1));
+        }
+        this.limit = 32;
+        if (this.list) this.list.nativeElement.scrollTop = 0;
+    }
+    scroll(el: HTMLElement) {
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < 480) this.limit += 32;
+    }
+    tune(c: Channel) {
+        this.watch.tuneToChannelById(c.id);
+        if (this.searching) {
+            this.closeSearch();
+            this.category = '';
+            this.filter();
+        }
+    }
+    async favorite(c: Channel) {
+        await this.watch.toggleFavorite(c.id);
+        this.cd.markForCheck();
+    }
+    name(c: Channel) {
+        if (!this.names.has(c.id)) this.names.set(c.id, c.name.replace(/(?:\s*\[.*?\]|\s*\(\d+p\))+$/i, '').trim() || c.name);
+        return this.names.get(c.id)!;
+    }
+    control(action: 'pause' | 'resume' | 'fullscreen') {
+        void mobilePlayer.control({action});
+    }
+}

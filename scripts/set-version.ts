@@ -24,6 +24,7 @@ const PACKAGES = [
     path.join(root, 'package.json'),
     path.join(root, 'client/package.json')
 ];
+const LOCKFILES = PACKAGES.map(file => path.join(path.dirname(file), 'package-lock.json'));
 const GRADLE = path.join(root, 'client/android/app/build.gradle');
 const IOS_PROJECT = path.join(root, 'client/ios/App/App.xcodeproj/project.pbxproj');
 const TVOS_PROJECT = path.join(root, 'client/tvos/project.yml');
@@ -47,6 +48,11 @@ if (checking) {
         version: readPackageVersion(fs.readFileSync(file, 'utf8'))
     }));
 
+    for (const file of LOCKFILES) {
+        const lock = JSON.parse(fs.readFileSync(file, 'utf8'));
+        files.push({ name: relative(file), version: lock.version });
+        files.push({ name: relative(file) + ' root package', version: lock.packages[''].version });
+    }
     const gradle = fs.readFileSync(GRADLE, 'utf8');
     const gradleName = /versionName\s+"([^"]*)"/.exec(gradle);
     files.push({ name: relative(GRADLE), version: gradleName ? gradleName[1] : null });
@@ -106,6 +112,12 @@ const version = formatVersion(target);
 for (const file of PACKAGES) {
     fs.writeFileSync(file, setPackageVersion(fs.readFileSync(file, 'utf8'), version));
     console.log(`  ${relative(file)} -> ${version}`);
+}
+
+for (const file of LOCKFILES) {
+    const lock = JSON.parse(fs.readFileSync(file, 'utf8'));
+    lock.version = lock.packages[''].version = version;
+    fs.writeFileSync(file, JSON.stringify(lock, null, 2) + '\n');
 }
 
 fs.writeFileSync(GRADLE, setGradleVersion(fs.readFileSync(GRADLE, 'utf8'), target));

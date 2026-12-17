@@ -1,3 +1,4 @@
+import { streamSource, inputHeaders } from './stream-overrides';
 import { spawn, ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -9,7 +10,7 @@ interface ActiveStream {
     process: ChildProcess;
     lastAccess: number;
     dir: string;
-    segmentCount?: number;
+    startedAt: number;
 }
 
 const activeStreams = new Map<string, ActiveStream>();
@@ -70,7 +71,23 @@ export class StreamManager {
         }
     }
 
+    // A live process and frequent client pings do not guarantee new video.
+    // Reclaim a frozen encoder before handing out its old sliding window.
+    private static stalled(stream: ActiveStream, now: number): boolean {
+        const manifest = path.join(stream.dir, 'index.m3u8');
+        try {
+            const age = now - fs.statSync(manifest).mtimeMs;
+            if (age < 30000) return false;
+            const target = Number(fs.readFileSync(manifest, 'utf8').match(/#EXT-X-TARGETDURATION:(\d+)/)?.[1] || 4);
+            return age >= Math.max(30000, 4000 * target);
+        } catch {
+            return now - stream.startedAt >= 35000;
+        }
+    }
+
     static async startStream(id: string, url: string): Promise<string> {
+        const existing = activeStreams.get(id);
+        if (existing && this.stalled(existing, Date.now())) this.stopStream(id);
         // If already running and manifest exists, bump keep-alive and return
         if (activeStreams.has(id)) {
             this.keepAlive(id);
@@ -106,9 +123,10 @@ export class StreamManager {
             //   -hls_delete_threshold 6: keep 6 expired segments past the window as slack for
             //                       clients lagging slightly behind live (~64s on disk total)
             //   -max_muxing_queue_size 2048: handles interleaved streams without dropping
+            const source = streamSource(id, url);
             const ffmpeg = spawn('ffmpeg', [
                 '-y',
-                '-user_agent',          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+                ...inputHeaders({ ...source, userAgent: source.userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36' }),
                 '-http_persistent',    '0',
                 '-reconnect',          '1',
                 '-reconnect_streamed', '1',
@@ -116,7 +134,7 @@ export class StreamManager {
                 '-fflags',             '+genpts+discardcorrupt',
                 '-analyzeduration',    '2000000',
                 '-probesize',          '2000000',
-                '-i', url,
+                '-i', source.url,
                 '-c', 'copy',
                 '-f', 'hls',
                 '-hls_time',           '4',
@@ -144,7 +162,7 @@ export class StreamManager {
                 process: ffmpeg,
                 lastAccess: Date.now(),
                 dir: strDir,
-                segmentCount: 0,
+                startedAt: Date.now(),
             });
 
             ffmpeg.on('close', (code) => {
@@ -284,7 +302,10 @@ export class StreamManager {
     static cleanup() {
         const now = Date.now();
         for (const [id, stream] of activeStreams.entries()) {
-            if (now - stream.lastAccess > STREAM_IDLE_TIMEOUT_MS) {
+            if (this.stalled(stream, now)) {
+                console.warn(`[StreamManager] Stalled manifest for ${id}; releasing the encoder for a fresh tune.`);
+                this.stopStream(id);
+            } else if (now - stream.lastAccess > STREAM_IDLE_TIMEOUT_MS) {
                 console.log(`[StreamManager] Stream ${id} inactive for >5 mins; stopping ffmpeg process.`);
                 this.stopStream(id);
             }

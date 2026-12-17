@@ -110,3 +110,35 @@ it('matches MS NOW against a legacy-only catalogue and preserves exact station I
     expect(await links()).toEqual(['MSNOW.us@SD','MSNOW.us@SD','MSNBC.us@SD']);
     expect((await db.execute("SELECT matched_epg_id FROM channels WHERE id='west'")).rows[0].matched_epg_id).toBeNull();
 });
+
+it('reserves extra blocks for groups over 100 channels and queues manual IDs', async () => {
+    await db.batch([
+        'ALTER TABLE channels ADD COLUMN group_title',
+        "UPDATE channels SET group_title='B'",
+        "INSERT INTO manual_overrides VALUES ('a','outside.catalog')",
+        ...Array.from({length:101}, (_,i) =>
+            `INSERT INTO channels(id,name,tvg_id,enabled,group_title) VALUES ('group-${i}','City News','city.old',1,'A')`)
+    ], 'write');
+    const queued: string[] = [];
+    await matchChannelsToIptvOrg(async ids => { queued.push(...ids); });
+    const numbers = (await db.execute('SELECT channel_number FROM channels')).rows.map(r => r.channel_number);
+    expect(new Set(numbers).size).toBe(numbers.length);
+    expect((await db.execute("SELECT MIN(channel_number) AS n FROM channels WHERE group_title='B'")).rows[0].n).toBe(200);
+    expect(queued).toContain('outside.catalog');
+});
+
+it('matches a reviewed lineup row, preserves manual choices and replaces shifted slots', async () => {
+    await db.execute("INSERT INTO channels(id,name,tvg_id,enabled) VALUES ('reviewed','Station','city.new',1)");
+    const slot = {channelId:'lineup:reviewed',title:'Today',start:'20261215200000 +0000',stop:'20261215210000 +0000'};
+    await persistProgrammes('local',[{id:'lineup:reviewed', displayName:'Different name', icon:''}],[slot]);
+    await persistProgrammes('local',[],[{...slot,start:'20261215201500 +0000'},
+        {...slot,title:'Placeholder',start:'20261215210000 +0000',stop:'20261224210000 +0000'}]);
+    expect((await db.execute("SELECT start FROM epg_programs WHERE channel_id='lineup:reviewed'")).rows)
+        .toEqual([{start:'20261215201500 +0000'}]);
+    await matchChannelsToIptvOrg();
+    const match = async () => (await db.execute("SELECT matched_epg_id FROM channels WHERE id='reviewed'")).rows[0].matched_epg_id;
+    expect(await match()).toBe('lineup:reviewed');
+    await db.execute("INSERT INTO manual_overrides VALUES ('reviewed','city.old')");
+    await matchChannelsToIptvOrg();
+    expect(await match()).toBe('city.old');
+});

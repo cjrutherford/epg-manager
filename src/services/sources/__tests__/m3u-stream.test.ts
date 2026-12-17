@@ -6,8 +6,9 @@ import {
   parseM3UText,
   splitExtinf
 } from '../m3u-stream';
-import { toChannelRow } from '../adapters/m3u';
-import type { ChannelRow } from '../adapter';
+import { m3uAdapter, toChannelRow } from '../adapters/m3u';
+import { validateDescriptor, type SourceDescriptor } from '../descriptor';
+import type { AdapterContext, ChannelRow } from '../adapter';
 
 async function collect(iterable: AsyncIterable<ChannelRow>): Promise<ChannelRow[]> {
   const rows: ChannelRow[] = [];
@@ -182,4 +183,24 @@ describe('equivalence with iptv-playlist-parser', () => {
 it('keeps the tvg-name alias even with a separate stream title', async () => {
   const rows = await collect(parseM3UText('#EXTINF:-1 tvg-name="BBC One",Provider 42\nhttp://s/42\n'));
   expect(rows[0]).toMatchObject({name:'Provider 42', tvgName:'BBC One'});
+});
+
+it('keeps reviewed identities across URL rotation in both preview and streaming import', async () => {
+  const source: SourceDescriptor = {
+    id: 'reviewed', kind: 'm3u', label: 'Reviewed', provides: ['channels'], priority: 0, enabled: true,
+    fetch: { url: 'https://example.com/list', includeChannels: ['id:a', 'name:Second'] }
+  };
+  const text = '#EXTM3U\n#EXTINF:-1 tvg-id="a",First\nhttps://example.com/new\n' +
+    '#EXTINF:-1 tvg-id="a",Duplicate\nhttps://example.com/dup\n' +
+    '#EXTINF:-1,Second\nhttps://example.com/b\n#EXTINF:-1,Unreviewed\nhttps://example.com/c\n';
+  const ctx = {
+    fetch: async () => ({ body: Buffer.from(text) }),
+    fetchStream: async () => ({ stream: [Buffer.from(text)] })
+  } as unknown as AdapterContext;
+  expect(validateDescriptor(source).valid).toBe(true);
+  expect((await m3uAdapter.probe(source, ctx)).counts.channels).toBe(2);
+  expect((await collect(m3uAdapter.fetchLineup!(source, ctx))).map(row => row.url))
+    .toEqual(['https://example.com/new', 'https://example.com/b']);
+  source.fetch.includeChannels = [];
+  expect(validateDescriptor(source).valid).toBe(false);
 });

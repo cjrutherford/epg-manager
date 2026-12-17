@@ -1,3 +1,4 @@
+import { signIn } from './fixture/helpers';
 import { test, expect } from '@playwright/test';
 
 /**
@@ -9,7 +10,7 @@ import { test, expect } from '@playwright/test';
 test.skip(!process.env.E2E_STREAM_URL, 'set E2E_STREAM_URL to run the 5-minute stability check');
 
 test.describe('Live Stream Stability E2E (5+ Minutes)', () => {
-    test.setTimeout(360000); // 6 minutes timeout
+    test.setTimeout(420000); // Allow for login and startup before the 330-second sample.
 
     test('watch interface stream plays continuously for 5+ minutes without stopping', async ({ page }) => {
         let keepAlivePings = 0;
@@ -35,8 +36,9 @@ test.describe('Live Stream Stability E2E (5+ Minutes)', () => {
         });
 
         console.log('Navigating to watch interface...');
+        await signIn(page);
+        await page.evaluate(() => localStorage.setItem('tuner_daemon_muted', 'true'));
         await page.goto('/watch');
-        await page.waitForSelector('.video-container', { timeout: 30000 });
 
         // Wait for video element
         const video = page.locator('video');
@@ -46,7 +48,7 @@ test.describe('Live Stream Stability E2E (5+ Minutes)', () => {
         await page.waitForFunction(() => {
             const v = document.querySelector('video') as HTMLVideoElement;
             return v && !v.paused && v.currentTime > 0;
-        }, { timeout: 30000 });
+        }, undefined, { timeout: 30000 });
 
         console.log('Live stream actively playing. Monitoring stability for 5.5 minutes (330s)...');
 

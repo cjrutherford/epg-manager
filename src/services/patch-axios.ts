@@ -76,7 +76,7 @@ export function isTransientError(error: any): boolean {
     return true;
   }
   const code = error.code;
-  if (code && ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'EAI_AGAIN', 'ERR_NETWORK'].includes(code)) {
+  if (code && ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ERR_NETWORK'].includes(code)) {
     return true;
   }
   if (error.message && (error.message.includes('timeout') || error.message.includes('network error'))) {
@@ -100,9 +100,20 @@ export function attachRetryInterceptor(instance: any) {
       if (config._retryCount < maxRetries && isTransientError(error)) {
         config._retryCount++;
         const backoffMs = Math.pow(2, config._retryCount) * 500 + Math.floor(Math.random() * 250);
-        console.warn(`[AxiosRetry] Transient error (${error.response?.status || error.code || error.message}) requesting ${config.url}. Retrying in ${backoffMs}ms (attempt ${config._retryCount}/${maxRetries})...`);
+        console.warn(`[AxiosRetry] Transient error (${error.response?.status || error.code || error.message}). Retrying in ${backoffMs}ms (attempt ${config._retryCount}/${maxRetries})...`);
         await new Promise(resolve => setTimeout(resolve, backoffMs));
-        return instance(config);
+        // The cache interceptor is registered after this one. A retry with
+        // the original key would await its own unfinished request. Only the
+        // outer request should settle the cache and notify waiting callers.
+        if (!config.cache || !instance.waiting?.has(config.id)) return instance(config);
+        try {
+          const response = await instance({ ...config, cache: false });
+          response.config = config;
+          return response;
+        } catch (retryError: any) {
+          if (retryError?.config) retryError.config = config;
+          throw retryError;
+        }
       }
       return Promise.reject(error);
     }
@@ -111,6 +122,7 @@ export function attachRetryInterceptor(instance: any) {
 
 // Set global storage for ESM version to access
 (globalThis as any).__diskStorage = diskStorage;
+(globalThis as any).__attachGuideRetry = attachRetryInterceptor;
 
 // 1. Monkeypatch CJS axios.create (which is loaded in our app's CJS context)
 const originalCreate = axios.create;
@@ -129,11 +141,6 @@ axios.create = function(config?: any) {
     enumerable: true
   });
   
-  instance.interceptors.request.use((reqConfig: any) => {
-    console.log(`[DiskCache CJS] Axios Request - URL: ${reqConfig.url}, cache option: ${JSON.stringify(reqConfig.cache)}`);
-    return reqConfig;
-  });
-
   attachRetryInterceptor(instance);
 
   return instance;
@@ -148,7 +155,7 @@ try {
   const esmIndexPath = path.resolve(__dirname, '../../node_modules/axios/index.js');
   if (fs.existsSync(esmIndexPath)) {
     const content = fs.readFileSync(esmIndexPath, 'utf8');
-    if (!content.includes('__diskStorage')) {
+    if (!content.includes('__attachGuideRetry')) {
       console.log(`[DiskCache] Patching ESM axios entrypoint on disk: ${esmIndexPath}`);
       const patch = `
 // --- AXIOS CACHE & RETRY PATCH ---
@@ -182,32 +189,14 @@ axios.create = function(config) {
     return reqConfig;
   });
 
-  instance.interceptors.response.use(
-    (res) => res,
-    async (err) => {
-      const cfg = err?.config;
-      if (!cfg) return Promise.reject(err);
-      const maxRetries = cfg.maxRetries ?? 3;
-      cfg._retryCount = cfg._retryCount ?? 0;
-      const status = err.response?.status;
-      const isTransient = status === 429 || (status >= 500 && status <= 509) || (err.code && ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND'].includes(err.code));
-      if (cfg._retryCount < maxRetries && isTransient) {
-        cfg._retryCount++;
-        const backoffMs = Math.pow(2, cfg._retryCount) * 500 + Math.floor(Math.random() * 250);
-        console.warn('[AxiosRetry ESM] Transient error retrying ' + cfg.url + ' in ' + backoffMs + 'ms');
-        await new Promise(r => setTimeout(r, backoffMs));
-        return instance(cfg);
-      }
-      return Promise.reject(err);
-    }
-  );
-  
+  globalThis.__attachGuideRetry?.(instance);
   return instance;
 };
 // -------------------------
 `;
       const target = "import axios from './lib/axios.js';";
-      const patchedContent = content.replace(target, `${target}\n${patch}`);
+      const base = content.replace(/\n\/\/ --- AXIOS CACHE & RETRY PATCH ---[\s\S]*?\/\/ -------------------------\n/, '');
+      const patchedContent = base.replace(target, `${target}\n${patch}`);
       fs.writeFileSync(esmIndexPath, patchedContent, 'utf8');
       console.log('[DiskCache] ESM axios entrypoint successfully patched.');
     }

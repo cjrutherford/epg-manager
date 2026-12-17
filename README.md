@@ -11,7 +11,7 @@ _Full workflow: Configure playlist & EPG sources → Real-time pipeline processi
 ## Key Features
 
 ### 📺 Live TV & Watch Interface
-- **Modern Angular TV Player**: Premium dark mode TV watch interface built with fluid typography, custom themes, and glassmorphism styling.
+- **Appearance** opens from Theme in Admin, the palette button in Watch, or Settings on mobile. Pick one of eight presets for immediate use, or choose light or dark mode and edit both custom colors with swatches, the system picker, or six-digit hex values. Save palette keeps the pair on this device. Cancel or Escape restores your previous selection. The app adjusts rendered shades for legibility while retaining the original hex values.
 - **High-Performance Virtualized EPG**: Sub-millisecond virtualized guide grid supporting 1,000+ channels and week-long EPG schedules without DOM lag.
 - **Bulletproof HLS Streaming Engine**: Features a 5-minute stream keepalive engine, automated client heartbeat pings, HLS.js live sync, and watchdog stall auto-jump recovery.
 - **Unified Lower-Third OSD Deck**: Cinematic bottom deck with live progress bar, episode metadata, category accents, and mascot branding.
@@ -30,7 +30,8 @@ _Full workflow: Configure playlist & EPG sources → Real-time pipeline processi
 - **Multi-Source EPG Processing**: Ingest guide data from IPTV-ORG site scrapers and global providers with priority ranking and automatic fallback.
 - **Intelligent Channel Matching**: Combines exact TVG IDs, normalized string heuristics, fuzzy name matching, and manual XMLTV overrides.
 - **TVMaze & TMDb Metadata Enrichment**: Real-time enrichment adding genres, ratings, episode numbers, descriptions, and high-resolution posters (cached for 7 days, no API key required!).
-- **Failure Count Decay & Auto-Disabling**: Channels with 5 consecutive grab failures auto-disable, while server failure counters gracefully decay over 24-hour windows.
+- **Guide health** tracks failures separately from playback. Guide failures and server restarts preserve channel switches. Previously auto-disabled channels remain available for manual restoration.
+- **Stream analyzer** opens from Dashboard or Guide & matching. Scan enabled channels, filter by name, number, group or result, and retest one stream. Four concurrent checks sample public HTTP(S) media with a 12-second limit per channel. HLS checks follow a variant to a segment. Retesting an unchanged live playlist after at least four target durations (minimum 30 seconds) flags a possible stall. A working sample confirms media bytes arrived, without proving decoding or sustained playback. Missing resources, access restrictions and inconclusive checks appear separately. Private networks are skipped. Results stay in server memory until restart. Scanning never changes channel settings.
 - **Persistent Background Jobs**: Background sync jobs (`sync_jobs`) log step progress via Server-Sent Events (SSE) and persist across server reboots.
 
 ---
@@ -41,7 +42,32 @@ In **Diagnostics → Channel matching**, review ambiguous candidates and use **R
 
 A routine sync skips a scraper when its last successful grab is less than six hours old and listings run continuously through the requested UTC days. Manual grabs bypass that check. Missing or partial days fall back to another provider, then alternate feeds on the same site, up to three distinct mappings per ID. **Fetch guide data** refreshes direct XMLTV feeds and scrapers and publishes the updated files. A failed refresh preserves existing slots. A channel failure counts once after all attempts, even if more than one provider failed.
 
+To refresh a reviewed subset of a provider, import an M3U source descriptor with `fetch.includeChannels` set to a list such as `["id:WXYZ.us@HD", "name:Local Arts (720p)"]`. Use an exact TVG ID when present. For rows without an ID, use the full display name including quality and region tags. Preview and import take the first occurrence of each selected identity. A full sync refreshes local IPTV-org files such as `/files/iptv-org-playlists/raw/us_samsung.m3u` before reading the selection. Stream URL changes carry through automatically. Review renamed channels, changed IDs, and new additions separately. Omit the field to import the full feed.
+
+For direct XMLTV feeds, set `fetch.refresh` to the provider's update interval (for example `"2h"` for short schedules). Every 15 minutes the server checks for due feeds and queues a guide refresh alongside other sync jobs. A full sync still imports the catalogue and matches new stations. Run one after adding or changing a mapping.
+
+To select specific XMLTV stations, set `fetch.channelMap` to an object such as `{"KAAL-DT.us_locals1":"ABC.us@KAAL"}`. The key is the XMLTV channel ID and the value is the exact lineup row ID. A mapped source streams its XML and retains only selected stations. Set `fetch.maxBytes` large enough for the **uncompressed** guide. Check the provider, affiliate, language and time zone before pairing stations. Assign each lineup row to one guide source. The published guide and playlist use matching `lineup:` IDs for these entries. Manual overrides still take precedence.
+
 Matching uses the playlist ID, the `tvg-name` alias and the displayed name. Conflicting station, market or regional feed identifiers go to review. The M3U export includes only matched channels. Review **Unmatched** after updating if a previously linked stream disappears.
+
+For a broken upstream URL, add an optional `stream-overrides.json` in the
+database directory. Key each entry by playlist channel ID. The override
+applies to playback, DVR and M3U export only while the original URL matches
+`replaces` exactly. Omit optional headers unless the source requires them.
+Exported URLs and headers are visible to playlist readers, so keep secrets
+out of this file.
+
+```json
+{
+  "example.us": {
+    "replaces": "https://example.org/old.m3u8",
+    "url": "https://example.org/live.m3u8",
+    "referrer": "https://example.org/",
+    "userAgent": "ExamplePlayer"
+  }
+}
+```
+
 
 Run `npm run build && node scripts/benchmark-matching.mjs` to time matching on an isolated copy of local catalogue metadata. An optional database path overrides the default `data/local.db`. The benchmark excludes manual overrides, network calls and stream URLs.
 
@@ -149,8 +175,8 @@ did.
 | `/api/epg-sources/:key/toggle` | POST | Yes | — |
 | `/api/epg-sources/sync` | POST | Yes | — |
 | `/api/grab` | POST | Yes | — |
-| `/api/grab/retry` | POST | Yes | Retry one matched channel using `channel_id` |
 | `/api/grab-logs` | GET | Yes | — |
+| `/api/grab/retry` | POST | Yes | — |
 | `/api/grab/sources` | GET | Yes | — |
 | `/api/guide` | GET | No | EPG guide grid data for the streaming UI |
 | `/api/has-data` | GET | No | data - Lightweight check: does the system have any channel/EPG data? No auth required so the dashboard can show the empty-state prompt before login. |
@@ -197,6 +223,9 @@ did.
 | `/api/sources/probe` | POST | Yes | — |
 | `/api/stats` | GET | No | Comprehensive statistics |
 | `/api/stream/keepalive/:id` | GET | No | — |
+| `/api/streams/analysis` | DELETE | Yes | Cancel the running scan and keep completed results |
+| `/api/streams/analysis` | GET | Yes | memory results and progress for enabled stream checks |
+| `/api/streams/analysis` | POST | Yes | Check enabled channels or a supplied list of enabled channel IDs |
 | `/api/sync` | POST | Yes | Clean alias for full pipeline trigger |
 | `/api/sync-playlist` | POST | Yes | — |
 | `/api/sync/cancel` | POST | Yes | Cancel any running sync process |
@@ -260,9 +289,33 @@ To build the installers locally:
 npm run build:apk    # uses JAVA_HOME, or the JDK vendored under client/
 ```
 
+### Android playback
+
+On Android phones, tap **Mini player** below the video to keep watching
+while using other apps. On Android 12 and later, going Home while the
+player is visible and playing also requests picture-in-picture. Android must
+allow picture-in-picture for Tuner Daemon. Pause first to leave without a
+floating window. Tap the video for fullscreen and press Back to return.
+
+Live channels and server recordings use Media3. Recordings saved in the
+WebView’s local storage use its inline playback controls. Search by channel
+number, name or program. Tap the current title to see the schedule.
+
+Android TV uses native views and Media3. Press OK for the guide, Up or Down
+to browse, OK to tune and Right for favorites and program details. Back returns
+one level. Enter a channel number and press OK to tune directly.
+
+From live TV or the guide, press **Left → OK** for the server picker. The
+default is `https://teevee.christopherrutherford.net`. Choose a saved server or
+add a host. The TV checks its HTTPS health endpoint before switching. For
+admin access, press **Left → Admin on phone** and scan the QR code. It contains
+only the active server’s admin URL. Sign in on the phone to manage the server.
+The same menu includes channel groups, favorites and recordings. TV preferences
+are stored locally, separately from the web app.
+
 ### iOS and Apple TV
 
-iOS runs the same mobile bundle as the Android apps through Capacitor. Apple TV
+iOS runs the same mobile bundle as the Android phone app through Capacitor. Apple TV
 cannot: tvOS has no public WebView, so `client/tvos` is a native SwiftUI client
 against the same REST API. It already has a server picker, channel grid and
 `AVPlayer` HLS playback; the full guide and DVR are the remaining work. Both

@@ -491,13 +491,13 @@ google-cast-launcher.cast-btn::part(svg) {
 
 /* ── Placeholder EPG Program Blocks ─────── */
 .guide-program.placeholder-prog {
-    background: rgba(255, 255, 255, 0.03) !important;
-    border: 1px dashed rgba(255, 255, 255, 0.08) !important;
-    opacity: 0.6;
+    background: repeating-linear-gradient(-45deg, var(--bg-inset) 0 6px, transparent 6px 8px);
+    border: 1px dashed var(--border-subtle);
 }
 .guide-program.placeholder-prog .prog-title {
-    font-style: italic;
-    color: rgba(255, 255, 255, 0.5);
+    font-family: inherit;
+    font-weight: 500;
+    color: var(--text-secondary);
 }
 
 /* Focus-visible outlines for keyboard navigation */

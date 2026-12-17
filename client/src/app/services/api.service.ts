@@ -3,6 +3,14 @@ import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { SystemRecording } from './client-recording.types';
 
+export interface StreamReport {
+    running: boolean;
+    total: number;
+    completed: number;
+    results: Array<{ id: string; state: 'working' | 'broken' | 'restricted' | 'uncertain';
+        reason: string; checkedAt: number; latencyMs: number }>;
+}
+
 export interface SourceRecord {
     key: string;
     kind: string | null;
@@ -377,6 +385,10 @@ export class ApiService {
     retryGuide(channel_id: string): Observable<any> {
         return this.http.post('/api/grab/retry', { channel_id });
     }
+
+    streamReport() { return this.http.get<StreamReport>('/api/streams/analysis'); }
+    scanStreams(ids?: string[]) { return this.http.post<StreamReport>('/api/streams/analysis', { ids }); }
+    stopScan() { return this.http.delete<StreamReport>('/api/streams/analysis'); }
 
     getMatchAnalysis(): Observable<any> {
         return this.http.get<any>('/api/match/analysis');

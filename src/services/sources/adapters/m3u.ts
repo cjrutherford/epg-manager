@@ -76,6 +76,14 @@ async function readPlaylistText(
     return { text: result.body ? result.body.toString('utf8') : '', notModified: false, bytes: result.bytes };
 }
 
+// Consume each selected identity once, even if multiple renditions are advertised.
+function channelSelector(descriptor: SourceDescriptor) {
+    const keys = descriptor.fetch.includeChannels;
+    if (!keys) return () => true;
+    const remaining = new Set(keys);
+    return (row: ChannelRow) => remaining.delete(row.tvgId ? `id:${row.tvgId}` : `name:${row.name.trim()}`);
+}
+
 export const m3uAdapter: SourceAdapter = {
     kind: 'm3u',
 
@@ -89,7 +97,7 @@ export const m3uAdapter: SourceAdapter = {
                 };
             }
 
-            const rows = parsePlaylist(text);
+            const rows = parsePlaylist(text).filter(channelSelector(descriptor));
             const warnings: string[] = [];
             if (rows.length === 0) warnings.push('No channels found in this playlist');
             const withoutIds = rows.filter(row => !row.tvgId).length;
@@ -129,10 +137,13 @@ export const m3uAdapter: SourceAdapter = {
         const url = descriptor.fetch.url || '';
         if (!url) throw new Error('Playlist source has no url');
 
+        const include = channelSelector(descriptor);
         if (isLocalFilesUrl(url)) {
             const localPath = resolveLocalFilesPath(url);
             const handle = fs.createReadStream(localPath, { encoding: 'utf8' });
-            yield* parseM3ULines(iterateLines(handle as unknown as AsyncIterable<string>));
+            for await (const row of parseM3ULines(iterateLines(handle as unknown as AsyncIterable<string>))) {
+                if (include(row)) yield row;
+            }
             return;
         }
 
@@ -147,6 +158,8 @@ export const m3uAdapter: SourceAdapter = {
             return;
         }
 
-        yield* parseM3ULines(iterateLines(result.stream as AsyncIterable<Buffer>));
+        for await (const row of parseM3ULines(iterateLines(result.stream as AsyncIterable<Buffer>))) {
+            if (include(row)) yield row;
+        }
     }
 };

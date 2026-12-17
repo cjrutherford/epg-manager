@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.8.0
+
+### Added
+
+- Android TV now has a native guide with directional navigation, playback controls and a server picker.
+- Android phones support picture-in-picture playback and a redesigned player.
+- The admin dashboard includes stream analysis, guide coverage and custom theme colors.
+- XMLTV sources support reviewed station mappings and independent refresh intervals.
+
+### Fixed
+
+- Playlist imports stage changes before replacing the previous lineup and preserve channel settings on refresh.
+- Matching distinguishes station feeds, recognizes MS NOW and leaves ambiguous name matches for review.
+- Guide imports handle overlapping schedules and duplicate program slots. The player can recover from stalled HLS playlists.
+
+### Upgrading
+
+- For Android, select the **mobile** or **tv** release APK that matches your installed app. Debug APKs use a different signing key.
+- Back up the data directory before updating the server. Existing source selections and manual matches stay in the database.
+
 ## [0.4.1](https://github.com/cjrutherford/epg-manager/compare/v0.4.0...v0.4.1) (2026-10-27)
 
 

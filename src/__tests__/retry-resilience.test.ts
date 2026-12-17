@@ -1,4 +1,11 @@
+import { rmSync } from 'node:fs';
+import { DB_DIR } from '../db';
 import { isTransientError } from '../services/patch-axios';
+
+jest.mock('../db', () => ({
+    DB_DIR: require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'epg-retry-'))
+}));
+afterAll(() => rmSync(DB_DIR, { recursive: true, force: true }));
 
 describe('Retry & Resilience Improvements', () => {
     describe('isTransientError', () => {
@@ -21,4 +28,21 @@ describe('Retry & Resilience Improvements', () => {
             expect(isTransientError(null)).toBe(false);
         });
     });
+});
+
+it('retries a cached request without waiting on itself and releases concurrent callers', async () => {
+    const axios = require('axios').default;
+    const { setupCache } = require('axios-cache-interceptor');
+    const client = setupCache(axios.create());
+    const adapter = jest.fn(async (config: any) => {
+        if (!config._retryCount) throw Object.assign(new Error('Connection reset'), {code:'ECONNRESET', config});
+        return {config, status:200, statusText:'OK', data:'listings', headers:{}};
+    });
+    const url = 'https://guide.invalid/' + Date.now();
+    const fetch = () => client.get(url, {adapter, maxRetries:1, cache:{ttl:60000}});
+    const responses = await Promise.all([fetch(), fetch()]);
+    expect(responses.map(r => r.data)).toEqual(['listings','listings']);
+    expect((await fetch()).cached).toBe(true);
+    expect(adapter).toHaveBeenCalledTimes(2);
+    expect(client.waiting.size).toBe(0);
 });

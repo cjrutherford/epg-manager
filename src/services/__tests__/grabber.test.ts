@@ -38,7 +38,7 @@ jest.mock('fs', () => ({
 }));
 
 // Import the functions to test AFTER mocking
-import { getAutoDisabledChannels, reEnableChannels } from '../grabber';
+import { getAutoDisabledChannels, reEnableChannels, recordChannelGrabResult } from '../grabber';
 
 describe('grabber service', () => {
   beforeEach(() => {
@@ -114,4 +114,11 @@ describe('grabber service', () => {
       expect(mockExecute).toHaveBeenCalled();
     });
   });
+});
+
+it('tracks repeated guide failures without touching channel switches', async () => {
+  mockExecute.mockReset().mockResolvedValue({rows:[{consecutive_failures:6}]});
+  for (let i=0; i<6; i++) await recordChannelGrabResult('network', false);
+  expect(mockExecute).toHaveBeenCalledTimes(6);
+  for (const [statement] of mockExecute.mock.calls) expect(statement.sql).toContain('INSERT INTO channel_grab_status');
 });

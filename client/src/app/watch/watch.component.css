@@ -268,23 +268,6 @@ video:fullscreen {
     -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
 }
 
-.now-playing-bar {
-    display: flex; align-items: center; gap: 12px;
-    background: var(--bg-glass);
-    backdrop-filter: blur(16px);
-    border: var(--border-glass);
-    padding: 7px 16px; border-radius: 20px;
-}
-.np-channel {
-    color: var(--color-primary);
-    font-family: var(--font-heading); font-weight: 600;
-    text-transform: uppercase; font-size: var(--font-xs); letter-spacing: 0.1em;
-}
-.np-program {
-    color: var(--text-secondary); font-size: var(--font-md);
-    max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-
 /* Layout cycle button — text label */
 .layout-btn { font-size: var(--font-lg); min-width: 32px; }
 
@@ -581,6 +564,7 @@ video {
 
 /* ── Current-Time Indicator ──────────────────── */
 .time-indicator {
+    left: calc(var(--station-width) + var(--slot-width) * var(--elapsed-slots));
     position: absolute; top: 0; bottom: -2000px; width: 2px;
     background: linear-gradient(180deg, var(--color-primary) 0%, rgba(var(--color-primary-rgb),0.3) 100%);
     z-index: 50; pointer-events: none;
@@ -612,13 +596,6 @@ video {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.4; }
 }
-.rec-badge-top {
-    display: inline-flex; align-items: center;
-    font-size: var(--font-xs); font-weight: 700; color: var(--color-danger);
-    margin-left: 8px; gap: 3px;
-    animation: rec-pulse 2s ease-in-out infinite;
-}
-
 /* ── Responsive ──────────────────────────────── */
 @media (max-width: 768px) {
     /* The top bar used to push its last control off-screen: a 140px wordmark,
@@ -657,7 +634,7 @@ video {
     .logo span { display: none; }
     .logo img { width: 24px; height: 24px; }
 
-    .now-playing-bar { display: none; }
+
     .volume-bar { left: 8px; width: 46px; padding: 6px 0; gap: 2px; }
     /* Phone volume is a hardware control; the vertical slider was wider than
        its rail and sat partly off-screen. Keep mute and the other controls. */
@@ -732,9 +709,7 @@ video {
     .category-tabs { width: 100%; }
     .cat-tab { padding: 7px 12px; min-height: 36px; }
 
-    .timeline-channel-spacer,
-    .guide-channel { width: 112px; }
-    .timeline-block { width: 160px; }
+
     .guide-row { height: 48px; }
     .guide-channel-logo,
     .hide-btn { display: none; }
@@ -953,3 +928,13 @@ video {
 @media (max-width: 860px) {
     .watch-lang { width: 96px; }
 }
+
+:host(.phone) { height: 100dvh; }
+:host(.phone) video[hidden] { display: none; }
+:host(.phone) .recordings-library {
+    inset: 0;
+    width: auto;
+    border-radius: 0;
+    background: var(--bg-deep);
+}
+:host(.native-pip) { visibility: hidden; }

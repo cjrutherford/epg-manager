@@ -107,3 +107,27 @@ describe('playlist import helpers', () => {
     expect(second.row.id).toBe('duplicate_2');
   });
 });
+
+it('preserves suffixed channel IDs and isolates providers across refreshes', () => {
+  const row = {id:'news_1', tvg_id:'NEWS', url:'a', name:'News', source_url:'mine', enabled:0,
+    matched_epg_id:'local', match_type:'Manual Override', channel_number:731};
+  const item = {tvgId:'news', name:'News', url:'changed', groupTitle:'News', tvgLogo:''};
+  const indexes = buildPlaylistImportIndexes([row, {...row, id:'news', source_url:'other', url:'b', enabled:1}], 'mine');
+  expect(createPlaylistChannelRecord(item, indexes, 'mine', 1).row).toMatchObject({
+    id:'news_1', enabled:0, channel_number:731, matched_epg_id:'local'
+  });
+  const other = buildPlaylistImportIndexes([row], 'new');
+  expect(createPlaylistChannelRecord(item, other, 'new', 1).row).toMatchObject({enabled:1, matched_epg_id:null});
+});
+
+it('keeps duplicate guide IDs attached to their own URLs after reordering', () => {
+  const row = {id:'news', tvg_id:'news', url:'a', name:'News', source_url:'mine', enabled:0,
+    matched_epg_id:'local', match_type:'Manual Override', channel_number:731};
+  const indexes = buildPlaylistImportIndexes([row, {...row, id:'news_1', url:'b', enabled:1}], 'mine');
+  const importUrl = (url: string) => createPlaylistChannelRecord({
+    tvgId:'news', name:'Renamed', url, groupTitle:'News', tvgLogo:''
+  }, indexes, 'mine', 1).row;
+  expect(importUrl('new')).toMatchObject({id:'news_2', matched_epg_id:null});
+  expect(importUrl('b')).toMatchObject({id:'news_1', enabled:1});
+  expect(importUrl('a')).toMatchObject({id:'news', enabled:0});
+});

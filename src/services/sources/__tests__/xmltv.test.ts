@@ -1,5 +1,5 @@
 import { Readable } from 'stream';
-import { guideWindowDays, parseXmltv, parseXmltvTime } from '../adapters/xmltv';
+import { repairDisplayNames, guideWindowDays, parseXmltv, parseXmltvTime } from '../adapters/xmltv';
 
 const FEED = `<?xml version="1.0" encoding="UTF-8"?>
 <tv>
@@ -118,4 +118,25 @@ describe('guideWindowDays', () => {
   it('returns null when nothing is parseable', () => {
     expect(guideWindowDays([])).toBeNull();
   });
+});
+
+it('repairs raw LG display names without double escaping entities or touching CDATA', async () => {
+    const xml = '<tv><channel id="a"><display-name>A&E &amp; B &#38; C & D</display-name></channel>' +
+        '<channel id="b"><display-name><![CDATA[A&B]]></display-name></channel></tv>';
+    const repaired = repairDisplayNames(xml);
+    expect(repaired).toContain('<![CDATA[A&B]]>');
+    expect(repaired).toContain('A&amp;E &amp; B &#38; C &amp; D');
+    expect((await parseXmltv(Readable.from(repaired))).channels[0].displayName).toBe('A&E & B & C & D');
+});
+
+it('restricts a mapped guide to the reviewed station across UTF-8 chunks', async () => {
+    const xml = Buffer.from('<tv><channel id="station"><display-name>Café</display-name></channel>' +
+        '<channel id="other"><display-name>Café</display-name></channel>' +
+        '<programme channel="other" start="20261217100000 +0000"><title>Wrong</title></programme>' +
+        '<programme channel="station" start="20261217100000 +0000"><title>Right</title></programme></tv>');
+    const split = xml.indexOf('é') + 1;
+    const result = await parseXmltv(Readable.from([xml.subarray(0, split), xml.subarray(split)]),
+        { channelMap: {station: 'ABC.us@KAAL'} });
+    expect(result.channels).toEqual([{ id: 'lineup:ABC.us%40KAAL', displayName: 'Café', icon: '' }]);
+    expect(result.programmes.map(p => [p.channelId, p.title])).toEqual([['lineup:ABC.us%40KAAL', 'Right']]);
 });

@@ -1,3 +1,4 @@
+import { StreamAnalyzerComponent } from './stream-analyzer.component';
 import { ChangeDetectorRef, Component, OnInit } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ConfirmService } from '../../services/confirm.service';
@@ -17,16 +18,17 @@ type MatchFilter = 'all' | 'matched' | 'unmatched' | 'gaps';
 @Component({
     selector: 'app-diagnostics',
     standalone: true,
-    imports: [CommonModule, FormsModule, LucideAngularModule, ModalComponent, StatComponent, PageHeaderComponent, StateComponent, SkeletonComponent],
+    imports: [StreamAnalyzerComponent, CommonModule, FormsModule, LucideAngularModule, ModalComponent, StatComponent, PageHeaderComponent, StateComponent, SkeletonComponent],
     templateUrl: './diagnostics.component.html',
     styleUrls: ['./diagnostics.component.css', '../../shared/data-table.css']
 })
 export class DiagnosticsComponent implements OnInit {
-    activeTab: 'matches' | 'sources' = 'matches';
+    activeTab: 'matches' | 'sources' | 'streams' = 'matches';
     analysis: any = null;
     /** Set when the load failed, so an error is not shown as an empty list. */
     loadError: string | null = null;
     sources: any[] = [];
+    legacyDisabled: { id: string; name: string }[] = [];
     epgSources: any[] = [];
     loading = true;
     syncingSources = false;
@@ -67,7 +69,7 @@ export class DiagnosticsComponent implements OnInit {
 
     ngOnInit(): void {
         const params = this.route.snapshot.queryParamMap;
-        this.activeTab = params.get('tab') === 'sources' ? 'sources' : 'matches';
+        this.activeTab = params.get('tab') === 'streams' ? 'streams' : params.get('tab') === 'sources' ? 'sources' : 'matches';
         this.filterStatus = this.filters.find(f => f.key === params.get('filter'))?.key || 'all';
         this.enabledOnly = params.get('enabled') === '1';
         this.loadAll();
@@ -84,6 +86,7 @@ export class DiagnosticsComponent implements OnInit {
             ]);
             this.loadError = null;
             this.analysis = analysis;
+            this.legacyDisabled = analysis.channels.filter((ch: any) => ch.auto_disabled);
             this.updateRows(this.page);
             this.sources = sources || [];
             this.epgSources = epgSources || [];
@@ -98,14 +101,23 @@ export class DiagnosticsComponent implements OnInit {
         }
     }
 
-    selectView(filter: MatchFilter, tab: 'matches' | 'sources' = 'matches'): void {
+    async restoreChannel(id: string) {
+        try {
+            await this.api.toggleChannels([id], true).toPromise();
+            await this.loadAll();
+        } catch {
+            this.toast.show('Could not enable this channel', 'error');
+        }
+    }
+
+    selectView(filter: MatchFilter, tab: 'matches' | 'sources' | 'streams' = 'matches'): void {
         this.filterStatus = filter;
         this.activeTab = tab;
         this.updateRows();
         void this.router.navigate([], {
             relativeTo: this.route, replaceUrl: true,
             queryParams: {
-                tab: tab === 'sources' ? tab : null,
+                tab: tab !== 'matches' ? tab : null,
                 filter: filter === 'all' ? null : filter,
                 enabled: this.enabledOnly ? '1' : null
             }

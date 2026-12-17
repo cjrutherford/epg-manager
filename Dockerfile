@@ -1,5 +1,5 @@
 # ── Stage 1: Build Server ────────────────────
-FROM node:20-alpine AS server-builder
+FROM node:22-alpine AS server-builder
 
 WORKDIR /app
 
@@ -11,7 +11,7 @@ COPY src ./src
 RUN npx tsc
 
 # ── Stage 2: Build Client ────────────────────
-FROM node:20-alpine AS client-builder
+FROM node:22-alpine AS client-builder
 
 WORKDIR /app/client
 
@@ -25,7 +25,7 @@ COPY client/src ./src
 RUN npx ng build
 
 # ── Stage 3: Build iptv-org EPG ──────────────
-FROM node:20-alpine AS epg-builder
+FROM node:22-alpine AS epg-builder
 
 WORKDIR /tmp
 
@@ -35,7 +35,7 @@ RUN apk add --no-cache git && \
     rm -rf .git
 
 # ── Stage 4: Production ─────────────────────
-FROM node:20-alpine
+FROM node:22-alpine
 
 RUN apk add --no-cache \
     ffmpeg \

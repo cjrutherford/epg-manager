@@ -43,12 +43,20 @@ export interface XmltvParseResult {
  * and holding a whole national guide in memory to answer "is this usable?"
  * would be the wrong trade.
  */
-export function parseXmltv(input: Readable, options: { limit?: number } = {}): Promise<XmltvParseResult> {
+export function parseXmltv(input: Readable, options: { limit?: number; channelMap?: Record<string, string> } = {}): Promise<XmltvParseResult> {
     return new Promise((resolve, reject) => {
         const parser = sax.parser(true, { trim: true, normalize: true });
         const channels: XmltvChannel[] = [];
         const programmes: ProgrammeRow[] = [];
         const limit = options.limit ?? Infinity;
+
+        const mapping = options.channelMap && new Map(Object.entries(options.channelMap));
+        const guideId = (raw: unknown) => {
+            const id = String(raw || '');
+            if (!mapping) return id;
+            const channel = mapping.get(id);
+            return channel ? 'lineup:' + encodeURIComponent(channel) : '';
+        };
 
         let currentChannel: XmltvChannel | null = null;
         let currentProgramme: ProgrammeRow | null = null;
@@ -60,10 +68,10 @@ export function parseXmltv(input: Readable, options: { limit?: number } = {}): P
             const attr = node.attributes || {};
 
             if (name === 'channel') {
-                currentChannel = { id: String(attr.id || ''), displayName: '', icon: '' };
+                currentChannel = { id: guideId(attr.id), displayName: '', icon: '' };
             } else if (name === 'programme') {
                 currentProgramme = {
-                    channelId: String(attr.channel || ''),
+                    channelId: guideId(attr.channel),
                     start: String(attr.start || ''),
                     stop: String(attr.stop || ''),
                     title: ''
@@ -125,7 +133,8 @@ export function parseXmltv(input: Readable, options: { limit?: number } = {}): P
         };
         parser.onend = () => resolve({ channels, programmes, truncated });
 
-        input.on('data', (chunk: Buffer | string) => parser.write(chunk.toString()));
+        input.setEncoding('utf8');
+        input.on('data', (chunk: string) => parser.write(chunk));
         input.on('error', reject);
         input.on('end', () => parser.close());
     });
@@ -140,6 +149,14 @@ export function parseXmltv(input: Readable, options: { limit?: number } = {}): P
  * return nothing.
  */
 const feedCache = new WeakMap<object, Map<string, XmltvParseResult | null>>();
+
+// Some XMLTV generators escape programme text but emit raw channel names
+// such as A&E. Only repair bare ampersands in plain display-name text.
+// Preserve CDATA, declared references and strict parsing of the XML structure.
+export function repairDisplayNames(xml: string): string {
+    return xml.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|(<display-name\b[^>]*>)([^<]*)(?=<\/display-name>)/g,
+        (whole, tag, name) => tag ? tag + name.replace(/&(?!(?:#\d+|#x[\da-fA-F]+|[a-zA-Z_:][\w.:-]*);)/g, '&amp;') : whole);
+}
 
 async function fetchAndParse(
     descriptor: SourceDescriptor,
@@ -158,15 +175,25 @@ async function fetchAndParse(
         }
     }
 
-    const result = await ctx.fetch(url, {
+    const options = {
         maxBytes: descriptor.fetch.maxBytes,
         timeoutMs: descriptor.fetch.timeoutMs,
         gzip: descriptor.fetch.compression === 'gzip'
-    });
-
+    };
     let parsed: XmltvParseResult | null = null;
-    if (!result.notModified && result.body) {
-        parsed = await parseXmltv(Readable.from(result.body), { limit });
+    const channelMap = descriptor.fetch.channelMap;
+    if (channelMap) {
+        // Regional listings can exceed half a gigabyte inflated. Keep only
+        // the reviewed stations and decode UTF-8 across network chunk boundaries.
+        const result = await ctx.fetchStream(url, options);
+        if (!result.notModified && result.stream) {
+            parsed = await parseXmltv(result.stream as Readable, { limit, channelMap });
+        }
+    } else {
+        const result = await ctx.fetch(url, options);
+        if (!result.notModified && result.body) {
+            parsed = await parseXmltv(Readable.from(repairDisplayNames(result.body.toString('utf8'))), { limit });
+        }
     }
 
     if (limit === undefined) {
@@ -315,11 +342,38 @@ export async function persistProgrammes(
         const start = parseXmltvTime(p.start);
         const stop = parseXmltvTime(p.stop);
         if (!p.channelId || !p.title?.trim() || start == null || stop == null || stop <= start) continue;
+        // Several FAST feeds append multi-day blocks containing only the
+        // station name when the real schedule ends. Don't report those as shows.
+        if (p.channelId.startsWith('lineup:') && stop - start >= 86400000) continue;
         slots.set(JSON.stringify([p.channelId, start]), { ...p, start: guideTime(start), stop: guideTime(stop) });
     }
     programmes = [...slots.values()];
     const statements: InStatement[] = [];
     const CHUNK = 250;
+
+    // A corrected guide can move a start time. Replace only intervals covered
+    // by this provider so partial updates leave unrelated listings intact.
+    const mapped = programmes.filter(p => p.channelId.startsWith('lineup:'))
+        .sort((a, b) => a.channelId.localeCompare(b.channelId) || a.start.localeCompare(b.start));
+    let previous: ProgrammeRow | undefined;
+    let range: { channelId: string; start: string; stop: string } | undefined;
+    const ranges: Array<{ channelId: string; start: string; stop: string }> = [];
+    for (const p of mapped) {
+        if (previous?.channelId === p.channelId && previous.stop > p.start) previous.stop = p.start;
+        if (range?.channelId === p.channelId && range.stop >= p.start) {
+            range.stop = p.stop;
+        } else {
+            range = { channelId: p.channelId, start: p.start, stop: p.stop };
+            ranges.push(range);
+        }
+        previous = p;
+    }
+    for (const r of ranges) {
+        statements.push({
+            sql: 'DELETE FROM epg_programs WHERE source=? AND channel_id=? AND start<? AND stop>?',
+            args: [sourceKey, r.channelId, r.stop, r.start]
+        });
+    }
 
     for (let i = 0; i < channels.length; i += CHUNK) {
         const chunk = channels.slice(i, i + CHUNK);

@@ -235,26 +235,21 @@ jobs:
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
           rm -f release.keystore
 
-      # Named from the APK's own filename (app-mobile-debug.apk), not from its
-      # path: deriving the flavour by stripping characters out of a directory
-      # name mangles any flavour that happens to contain them.
+      # A new CI debug certificate cannot update an existing installation.
+      # Keep those builds clearly separate from the stable release key.
       - name: Name the APKs after the release
         run: |
           set -euo pipefail
           mkdir -p dist-apk
           version="${{ needs.verify.outputs.version }}"
-          found=0
           for flavour in mobile tv; do
-            for apk in $(find client/android/app/build/outputs/apk/"$flavour" -name "app-${flavour}-*.apk" 2>/dev/null); do
-              cp "$apk" "dist-apk/tuner-daemon-${flavour}-${version}.apk"
-              found=$((found + 1))
-            done
+            base="client/android/app/build/outputs/apk/$flavour"
+            variant=release
+            if [[ ! -f "$base/release/app-$flavour-release.apk" ]]; then
+              variant=debug
+            fi
+            cp "$base/$variant/app-$flavour-$variant.apk" "dist-apk/tuner-daemon-$flavour-$version-$variant.apk"
           done
-          if [ "$found" -eq 0 ]; then
-            echo "No APKs were produced." >&2
-            find client/android/app/build/outputs -name '*.apk' >&2 || true
-            exit 1
-          fi
           ls -la dist-apk
 
       - uses: actions/upload-artifact@v4
@@ -328,6 +323,8 @@ jobs:
           **Android**
 
           Attached below: \`mobile\` for phones and tablets, \`tv\` for Android TV.
+          For an in-place update, choose the matching **-release.apk**. Debug
+          builds are for testing and use a different signing key.
           Side-loading requires "install from unknown sources" for whichever app
           you install from.
 
@@ -341,5 +338,5 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            dist-apk/*.apk
+            dist-apk/*-release.apk
             docker-compose.yml
