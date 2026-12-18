@@ -18,8 +18,8 @@ async function loginAndResize(page: Page, width: number, height: number): Promis
     await page.setViewportSize({ width, height });
 }
 
-async function offscreenControls(page: Page): Promise<string[]> {
-    return page.evaluate(() => {
+async function offscreenControls(page: Page, allowTimeline = false): Promise<string[]> {
+    return page.evaluate((allowTimeline) => {
         const vw = window.innerWidth;
         const results: string[] = [];
         document.querySelectorAll<HTMLElement>('button, a, input, select, textarea, [role="button"]').forEach(el => {
@@ -29,12 +29,21 @@ async function offscreenControls(page: Page): Promise<string[]> {
             const r = el.getBoundingClientRect();
             if (r.width === 0 || r.height === 0) return;
             if (r.right > vw + 1 || r.left < -1) {
+                // Future programmes are intentionally outside the visible time window.
+                // They must still be reachable inside the guide's own scroll range.
+                const timeline = allowTimeline && el.closest<HTMLElement>('[role="region"][aria-label="Live TV timeline"]');
+                if (timeline && getComputedStyle(timeline).overflowX === 'auto') {
+                    const box = timeline.getBoundingClientRect();
+                    const left = r.left - box.left + timeline.scrollLeft;
+                    if (box.left >= -1 && box.right <= vw + 1 && left >= -1 &&
+                        left + r.width <= timeline.scrollWidth + 1 && r.width <= timeline.clientWidth + 1) return;
+                }
                 const label = el.getAttribute('aria-label') || el.getAttribute('title') || (el.innerText || '').trim().slice(0, 40);
                 results.push(`${el.tagName.toLowerCase()} "${label}" at ${Math.round(r.left)}..${Math.round(r.right)} (viewport ${vw})`);
             }
         });
         return results;
-    });
+    }, allowTimeline);
 }
 
 async function unnamedButtons(page: Page): Promise<string[]> {
@@ -137,11 +146,16 @@ test.describe('UX guardrails — mobile', () => {
     test('Watch keeps every control on-screen and exposes one info surface', async ({ page }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto('/watch');
-        await page.waitForTimeout(2500);
+        const timeline = page.getByRole('region', { name: 'Live TV timeline' });
+        await expect(timeline.locator('.playing')).toBeVisible();
         await page.mouse.move(200, 300);
-        await page.waitForTimeout(300);
-
-        expect(await offscreenControls(page)).toEqual([]);
+        expect(await offscreenControls(page, true)).toEqual([]);
+        // The Later button moves as the guide auto-loads, so target a fixed airing.
+        const later = timeline.locator('.playing .airing').nth(1);
+        await later.scrollIntoViewIfNeeded();
+        await expect(later).toBeInViewport();
+        expect(await timeline.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
         await expect(page.locator('.channel-info-block')).toBeVisible();
 
         // The OSD and the channel bar used to occupy the same coordinates.
