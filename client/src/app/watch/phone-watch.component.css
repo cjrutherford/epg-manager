@@ -132,3 +132,9 @@ article h3, article p { margin: 4px 0; }
 .lookup select { width: 32%; min-width: 74px; height: 44px; background: var(--bg-deep); color: var(--accent); border: 0; }
 .station:hover { background: var(--tint); }
 :host(.web-list) .tune strong { font-family: var(--font-body); }
+.view-switch { display: flex; align-items: center; padding: 3px 6px; gap: 4px; }
+.view-switch button { flex: 1; min-height: 36px; font-size: 13px; border-radius: 10px; }
+.view-switch button[aria-pressed=true] { color: var(--accent); background: var(--edge); font-weight: 700; }
+@media (orientation: portrait) { .deck.collapsed { display: none; } }
+@media (orientation: landscape) { .collapse { display: none; } }
+.browser { position: relative; }

@@ -1,3 +1,6 @@
+import { ChannelChatComponent } from './channel-chat.component';
+import { SocialComponent } from '../social/social.component';
+import { GuideGridComponent } from './guide-grid.component';
 import { GuideResizeDirective } from './guide-resize.directive';
 import { Component, Input, ViewChild, ElementRef, HostListener, ChangeDetectorRef, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -12,7 +15,7 @@ import { mobilePlayer } from './mobile-player';
     selector: 'app-phone-watch',
     standalone: true,
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
-    imports: [GuideResizeDirective, LucideAngularModule, RouterLink, ImageFallbackDirective, LanguageMenuComponent, ThemeMenuComponent],
+    imports: [ChannelChatComponent, SocialComponent, GuideGridComponent, GuideResizeDirective, LucideAngularModule, RouterLink, ImageFallbackDirective, LanguageMenuComponent, ThemeMenuComponent],
     templateUrl: './phone-watch.component.html',
     styleUrl: './phone-watch.component.css'
 })
@@ -27,12 +30,17 @@ export class PhoneWatchComponent {
     private previousChannels?: Channel[];
     private wasHidden = false;
     private wasPip = false;
-    tab: 'live' | 'favorites' | 'more' = 'live';
+    tab: 'live' | 'favorites' | 'social' | 'more' = 'live';
     query = '';
     category = '';
     searching = false;
     schedule = false;
     guideHidden = false;
+    collapsed = false;
+    grid = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse), (max-width: 768px)').matches;
+    ngOnInit() {
+        if (this.watch.phone) this.grid = true;
+    }
     guidePercent = 42;
 
     resizeGuide(width: number) {
@@ -63,12 +71,13 @@ export class PhoneWatchComponent {
     }
     ngOnDestroy() {
         this.resize?.disconnect();
+        this.watch.videoCollapsed = false;
         cancelAnimationFrame(this.frame);
     }
     get covered() {
         if (!this.watch.phone) return false;
         const w = this.watch;
-        return w.dvrOpen || w.serverSettingsOpen || w.showWatchScheduleModal || this.tab === 'more'
+        return (this.collapsed && window.matchMedia('(orientation: portrait)').matches) || w.dvrOpen || w.serverSettingsOpen || w.showWatchScheduleModal || this.tab === 'more'
             || this.searching || w.localVideo || w.isCasting || !!w.error;
     }
     ngDoCheck() {
@@ -119,7 +128,7 @@ export class PhoneWatchComponent {
     tags(c: Channel) {
         return (c.group_title || '').split(';').map(t => t.trim()).filter(Boolean);
     }
-    setTab(tab: 'live' | 'favorites' | 'more') {
+    setTab(tab: 'live' | 'favorites' | 'social' | 'more') {
         this.guideHidden = false;
         this.tab = tab;
         this.watch.themePickerOpen = false;
@@ -128,7 +137,7 @@ export class PhoneWatchComponent {
         this.filter();
     }
     find() {
-        if (this.tab === 'more') this.setTab('live');
+        if (this.tab === 'more' || this.tab === 'social') this.setTab('live');
         this.guideHidden = false;
         this.searching = true;
         this.schedule = false;

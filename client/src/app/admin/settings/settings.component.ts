@@ -1,3 +1,4 @@
+import { HttpClient } from '@angular/common/http';
 import { ChangeDetectorRef, Component, OnInit, Inject, PLATFORM_ID } from '@angular/core';
 import { LucideAngularModule } from 'lucide-angular';
 import { PageHeaderComponent } from '../../shared/page-header.component';
@@ -50,6 +51,7 @@ export class SettingsComponent implements OnInit {
 
     constructor(
         private api: ApiService,
+        private http: HttpClient,
         private toast: ToastService,
         private cdr: ChangeDetectorRef,
         private confirm: ConfirmService,
@@ -58,7 +60,26 @@ export class SettingsComponent implements OnInit {
         this.isBrowser = isPlatformBrowser(platformId);
     }
 
+    installation?: {issuer:string;connected:boolean;serverId?:string;listed?:boolean};
+    publicOrigin = '';
+    listed = false;
+    registrationUrl = '';
+    prepareRegistration() {
+        this.registrationUrl = '';
+        this.http.post<{url:string}>('/api/ot/registration',{origin:this.publicOrigin,listed:this.listed}).subscribe({
+            next: ({url})=>{this.registrationUrl=url;this.cdr.markForCheck();},
+            error: ()=>this.toast.show('Check the public HTTPS origin and installation key storage.','warning'),
+        });
+    }
+
     ngOnInit(): void {
+        if (this.isBrowser) {
+            this.publicOrigin = location.origin;
+            this.http.get<typeof this.installation>('/api/ot/installation').subscribe({
+                next: data=>{this.installation=data;this.cdr.markForCheck();},
+                error: ()=>{},
+            });
+        }
         this.loadAll();
     }
 

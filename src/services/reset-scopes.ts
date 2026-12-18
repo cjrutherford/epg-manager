@@ -31,6 +31,11 @@ export const USER_TABLES = [
     'metadata_overrides',
     'channel_favorites',
     'channel_hidden',
+    'viewer_state',
+    'viewer_grants',
+    'viewer_shares',
+    'viewer_recordings',
+    'viewer_preferences',
     'scheduled_recordings',
     'dvr_series_rules'
 ] as const;
@@ -59,6 +64,7 @@ export const COLLECTION_TABLES = [
  * Only the `all` scope touches it.
  */
 export const SYSTEM_TABLES = [
+    'viewer_sessions',
     'admin_sessions'
 ] as const;
 

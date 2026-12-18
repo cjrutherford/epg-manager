@@ -1,3 +1,6 @@
+import { ViewerLibrary, Position } from '../services/viewer-library.service';
+import { OtRoom } from '../services/ot-room.service';
+import { ViewerSession } from '../services/viewer-session.service';
 import { GuideResizeDirective } from './guide-resize.directive';
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, HostListener, CUSTOM_ELEMENTS_SCHEMA, Inject, PLATFORM_ID, ChangeDetectionStrategy, ChangeDetectorRef } from '@angular/core';
 import { ConfirmService } from '../services/confirm.service';
@@ -41,6 +44,7 @@ export interface Channel {
 
 @Component({
     selector: 'app-watch',
+    providers: [OtRoom, ViewerLibrary],
     host: { '[class.phone]': 'phone', '[class.native-pip]': 'nativePip' },
     standalone: true,
     imports: [GuideResizeDirective, PhoneWatchComponent, CommonModule, FormsModule, RouterLink, LucideAngularModule, ModalComponent, ImageFallbackDirective, ThemeMenuComponent, StatusBadgeComponent, LanguageMenuComponent],
@@ -83,6 +87,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     favorites = new Set<string>();
     hiddenChannels = new Set<string>();
 
+    videoCollapsed = false;
     guideOpen = false;
     channelListOpen = true;
     channelListWidth = 408;
@@ -336,6 +341,9 @@ export class WatchComponent implements OnInit, OnDestroy {
     private isBrowser: boolean;
 
     constructor(
+        public viewer: ViewerSession,
+        public chat: OtRoom,
+        public library: ViewerLibrary,
         private api: ApiService,
         private storage: StorageService,
         public castService: CastService,
@@ -400,13 +408,20 @@ export class WatchComponent implements OnInit, OnDestroy {
         });
         
         // Initialize storage with backend sync
-        this.storage.init().then(() => {
+        this.storage.init(this.viewer.session?.viewer).then(() => {
             this.favorites = this.storage.getFavorites();
             this.hiddenChannels = this.storage.getHiddenChannels();
             this.applyFilters();
             this.cdr.detectChanges();
         });
         
+        if (this.viewer.active) {
+            this.recordingsTab = 'system';
+            this.player = crypto.randomUUID();
+            this.updateActivity();
+            this.pulse = setInterval(() => this.updateActivity(), 10000);
+            this.expiry = setTimeout(() => location.replace('/watch'), Math.max(0, this.viewer.session!.expires! - Date.now()));
+        }
         this.volume = this.storage.getVolume();
         this.muted = this.storage.getMuted();
 
@@ -488,7 +503,83 @@ export class WatchComponent implements OnInit, OnDestroy {
         }
     }
 
+    counts: Record<string, number> = {};
+    publishing = false;
+    private lastPublished = '';
+    async presence(enabled:boolean) {
+        this.publishing = enabled;
+        const session = this.viewer.session;
+        if (!session?.issuer) return;
+        const channel = enabled && !this.playingRecording && !this.loading && !this.error && !this.paused &&
+            (this.phone || this.videoRef?.nativeElement && !this.videoRef.nativeElement.paused) ? this.currentChannel : null;
+        this.lastPublished = channel?.id || '';
+        try {
+            await this.viewer.social('watching', {
+                channel: channel?.id || null,
+                title: channel ? this.activeProgram?.title : null,
+                audience: 'mutual',
+                ttlSeconds: 30
+            });
+        } catch {
+            if (enabled) {
+                this.publishing = false;
+                this.toast.show('Now watching unavailable. Sharing paused.','warning');
+            }
+        }
+        this.cdr.markForCheck();
+    }
+    private player = '';
+    private progress?: {item:string; title:string};
+    resumeChoice?: {recording:SystemRecording; choices:Position[]};
+    reminderKey() {
+        const channel = this.channels.find(c=>c.id===this.watchSchedule.channelId);
+        const time = this.parseEpgTime(this.watchScheduleSelectedProgram?.start)?.getTime();
+        return channel?.epg_id && time ? channel.epg_id+'@'+time : '';
+    }
+    hasReminder() {
+        return this.library.reminders().some(r=>r.item===this.reminderKey());
+    }
+    toggleReminder() {
+        const p = this.watchScheduleSelectedProgram;
+        const at = this.parseEpgTime(p?.start)?.getTime();
+        if (this.reminderKey() && at) void this.library.reminder(this.reminderKey(),p.title,at);
+    }
+    private savePosition() {
+        const video = this.videoRef?.nativeElement;
+        if (this.progress && video && video.currentTime > 0) {
+            const {item,title} = this.progress;
+            void this.library.write('progress',item,title,{seconds:Math.floor(video.currentTime)}).catch(()=>{});
+        }
+    }
+    positionLabel(p:Position) {
+        return p.server + ' · ' + Math.floor(p.seconds/60) + ':' + String(Math.floor(p.seconds%60)).padStart(2,'0') + ' · ' + new Date(p.editedAt).toLocaleString();
+    }
+    private pulse?: ReturnType<typeof setInterval>;
+    private expiry?: ReturnType<typeof setTimeout>;
+    private updateActivity() {
+        const video = this.videoRef?.nativeElement;
+        const playing = this.phone ? !this.paused : !!video && !video.paused && !video.ended && video.readyState >= 2;
+        const channel = playing && !this.playingRecording && !this.loading && !this.error ? this.currentChannel?.id : null;
+        if (this.publishing) void this.presence(true);
+        if (channel && this.currentChannel?.epg_id && this.activeProgram?.start) {
+            this.library.watched(this.currentChannel.epg_id+'@'+this.activeProgram.start,this.activeProgram.title);
+        }
+        if (video && !video.paused) this.savePosition();
+        void this.library.refresh();
+        this.viewer.update(this.player, channel || null).subscribe({
+            next: counts => { this.counts = counts; this.cdr.markForCheck(); },
+            error: e => {
+                this.counts = {};
+                if (e.status === 401) location.replace('/watch');
+                this.cdr.markForCheck();
+            }
+        });
+    }
     ngOnDestroy(): void {
+        if (this.publishing || this.lastPublished) void this.presence(false);
+        clearInterval(this.pulse);
+        clearTimeout(this.expiry);
+        if (this.player) this.viewer.update(this.player, null).subscribe({error: () => {}});
         this.cancelPlayback();
         if (this.phone) void mobilePlayer.control({action:'stop'});
         if (this.castSub) { this.castSub.unsubscribe(); this.castSub = null; }
@@ -622,7 +713,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     async loadGuide(): Promise<void> {
         this.guideLoading = true;
         try {
-            const startDate = this.guideStart || new Date();
+            const startDate = this.guideStart || new Date(Math.floor(Date.now() / 1800000) * 1800000);
             const data = await this.api.getGuide({
                 hours: this.guideHours,
                 start: startDate.toISOString()
@@ -701,13 +792,13 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     guideEarlier(): void {
-        const t = this.guideStart || new Date();
+        const t = this.guideStart || new Date(this.guideStartMs || Date.now());
         this.guideStart = new Date(t.getTime() - this.guideHours * 60 * 60 * 1000);
         this.loadGuide();
     }
 
     guideLater(): void {
-        const t = this.guideStart || new Date();
+        const t = this.guideStart || new Date(this.guideStartMs || Date.now());
         this.guideStart = new Date(t.getTime() + this.guideHours * 60 * 60 * 1000);
         this.loadGuide();
     }
@@ -1023,10 +1114,21 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     // ── Channel Tuning ──────────────────────────
-    tuneToChannel(index: number): void {
+    async tuneToChannel(index: number): Promise<void> {
         if (index < 0 || index >= this.channels.length) return;
+        const target = this.channels[index].id;
+        if (this.chat.channel && this.chat.channel !== target) {
+            if (this.chat.draft.trim() && !await this.confirm.ask({
+                title: 'Leave channel chat?', message: 'Switching channels discards your unsent message.',
+                confirmLabel: 'Discard draft and switch', cancelLabel: 'Stay', destructive: true,
+            })) return;
+            index = this.channels.findIndex(channel => channel.id === target);
+            if (index < 0) return;
+            this.chat.leave();
+        }
         this.playingRecording = '';
         this.currentChannelIndex = index;
+        if (this.player) this.viewer.update(this.player,null).subscribe({error:()=>{}});
         const ch = this.channels[index];
         this.updateActiveProgram();
         if (this.isBrowser) {
@@ -1206,6 +1308,8 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     private cancelPlayback(): void {
+        this.savePosition();
+        this.progress = undefined;
         ++this.streamGeneration;
         this.clearStreamStartWatchdog();
         clearInterval(this.keepAliveInterval);
@@ -1409,13 +1513,23 @@ export class WatchComponent implements OnInit, OnDestroy {
             this.toast.show('No captured video segments are available for this recording', 'warning');
             return;
         }
+        this.chat.leave();
         this.dvrOpen = false;
         this.playingRecording = rec.programTitle;
         this.playStream(url);
     }
 
-    playSystemRecording(rec: SystemRecording): void {
+    playSystemRecording(rec: SystemRecording, choice?: Position): void {
         if (!rec.url || !this.videoRef?.nativeElement) return;
+        const channel = this.channels.find(c=>c.id===rec.channel_id);
+        const item = channel?.epg_id ? channel.epg_id+'@'+Date.parse(rec.start_time) : '';
+        const saved = this.library.positions().find(entry=>entry.item===item)?.value;
+        if (saved?.choices?.length && !choice) {
+            this.resumeChoice = {recording:rec,choices:saved.choices};
+            return;
+        }
+        this.resumeChoice = undefined;
+        this.chat.leave();
         this.cancelPlayback();
         if (this.phone) {
             this.videoRef.nativeElement.pause();
@@ -1428,6 +1542,16 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.loading = false;
         this.error = '';
         const video = this.videoRef.nativeElement;
+        this.playingRecording = rec.program_title;
+        if (this.viewer.active && item) {
+            const progress = this.progress = {item,title:rec.program_title};
+            const seconds = choice?.seconds ?? saved?.seconds ?? 0;
+            if (choice) void this.library.write('progress',item,rec.program_title,{seconds,resolves:saved?.choices?.map(c=>c.revision)})
+                .catch(()=>this.toast.show('Unable to save playback choice','warning'));
+            video.addEventListener('loadedmetadata',()=>{
+                if (this.progress===progress && seconds > 0 && seconds < video.duration-5) video.currentTime = seconds;
+            },{once:true});
+        }
         video.pause();
         video.src = this.resolveUrl(rec.url);
         video.volume = this.volume;
@@ -1458,12 +1582,12 @@ export class WatchComponent implements OnInit, OnDestroy {
         await this.loadRecordings();
     }
 
-    async openWatchScheduleModal(): Promise<void> {
+    async openWatchScheduleModal(channel = this.currentChannel, program?: any): Promise<void> {
         const now = new Date();
         const end = new Date(now.getTime() + 60 * 60 * 1000);
         this.watchSchedule = {
-            channelId: this.currentChannel?.id || '',
-            title: this.currentChannel?.current_program?.title || '',
+            channelId: channel?.id || '',
+            title: channel?.current_program?.title || '',
             startTime: new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16),
             endTime: new Date(end.getTime() - end.getTimezoneOffset() * 60000).toISOString().slice(0, 16),
         };
@@ -1475,6 +1599,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.showWatchScheduleModal = true;
         if (this.watchSchedule.channelId) {
             await this.onWatchScheduleChannelSelect();
+            if (program) this.selectWatchScheduleProgram(program);
         }
         this.cdr.markForCheck();
     }
@@ -2048,6 +2173,12 @@ export class WatchComponent implements OnInit, OnDestroy {
         let url = this.serverUrl.trim();
         if (url && !/^https?:\/\//i.test(url)) {
             url = 'http://' + url;
+        }
+        if (this.viewer.active || url !== this.getServerUrl()) {
+            localStorage.removeItem('epg_admin_token');
+            localStorage.setItem('tuner_daemon_server_url', url);
+            location.replace('/watch');
+            return;
         }
         localStorage.setItem('tuner_daemon_server_url', url);
         if (this.phone) this.currentChannelIndex = -1;

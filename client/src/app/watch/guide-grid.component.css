@@ -1,0 +1,110 @@
+:host {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+}
+.viewport {
+    flex: 1;
+    overflow: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+    overflow-anchor: none;
+}
+.sheet {
+    --station: clamp(86px, 26vw, 116px);
+    width: calc(var(--station) + var(--duration) + 88px);
+}
+.times,
+.line {
+    display: flex;
+    align-items: center;
+    height: var(--row);
+}
+.times {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    background: var(--bg-deep);
+    height: 40px;
+    font-size: 12px;
+}
+.times span {
+    padding-inline: 8px;
+    box-sizing: border-box;
+}
+button {
+    font: inherit;
+    color: inherit;
+    border: none;
+    background: transparent;
+    text-align: start;
+    cursor: pointer;
+    overflow: hidden;
+    padding: 0 8px;
+    height: 100%;
+}
+.times button {
+    color: var(--accent);
+    font-weight: 700;
+}
+.station-name {
+    flex: 0 0 var(--station);
+    background: var(--bg-deep);
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    border-bottom: 1px solid var(--edge);
+}
+.playing .station-name {
+    color: var(--accent);
+    box-shadow: inset 3px 0 var(--accent);
+}
+.track {
+    position: relative;
+    width: var(--duration);
+    height: 100%;
+    overflow: hidden;
+}
+.airing {
+    position: absolute;
+    inset-block: 1px;
+    height: auto;
+    border: 1px solid var(--bg-deep);
+    border-radius: 9px;
+    background: var(--tint);
+}
+.airing.live {
+    background: var(--edge);
+}
+button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -3px;
+}
+strong,
+small {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+}
+strong {
+    font-size: 13px;
+}
+small,
+.missing,
+p {
+    color: var(--muted);
+    font-size: 12px;
+}
+small {
+    margin-block: 3px;
+}
+i {
+    height: 100%;
+    position: absolute;
+    width: 2px;
+    background: var(--accent);
+    pointer-events: none;
+    opacity: 0.7;
+}

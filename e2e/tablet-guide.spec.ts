@@ -51,7 +51,12 @@ test('Android tablet guide shows listings and sends resized video bounds to Mini
     await page.goto('/watch');
     const screen = page.locator('.deck .screen');
     await expect(screen).toBeVisible();
+    const grid = page.getByRole('region', { name: 'Live TV timeline' });
+    await expect(grid).toBeVisible();
+    await expect(grid.locator('.airing').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Quick list' }).tap();
     await expect(page.locator('.station .tune span small').first()).toContainText(':');
+    await page.getByRole('button', { name: 'Timeline' }).tap();
     await expect(page.locator('.now .timing')).toBeVisible();
     const width = (await screen.boundingBox())!.width;
     const nativeWidth = () => page.evaluate(() => (window as any).videoWidth);
@@ -64,7 +69,7 @@ test('Android tablet guide shows listings and sends resized video bounds to Mini
     await expect.poll(nativeWidth).toBe(resized);
     for (const [width, height] of [[1280, 800], [1536, 960], [768, 1024], [375, 812]]) {
         await page.setViewportSize({ width, height });
-        await expect(page.locator('.list')).toBeVisible();
+        await expect(grid).toBeVisible();
         await expect(page.locator('.splitter')).toBeVisible({ visible: width > height });
         expect(await page.getByRole('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     }
@@ -73,6 +78,7 @@ test('Android tablet guide shows listings and sends resized video bounds to Mini
 test('the web player shares mobile listings, search and favorites across screen sizes', async ({ page }) => {
     await page.goto('/watch');
     const list = page.locator('.web-list');
+    await list.getByRole('button', { name: 'Quick list' }).tap();
     await expect(list.locator('.tune span small').first()).toContainText(':');
     const first = list.locator('.station').first();
     const name = await first.locator('strong').innerText();
@@ -100,4 +106,32 @@ test('the web player shares mobile listings, search and favorites across screen 
         expect(browser.y + browser.height).toBeLessThanOrEqual(height + 1);
         expect(width > height ? video.x + video.width <= browser.x + 1 : video.y + video.height <= browser.y + 1).toBeTruthy();
     }
+});
+
+test('portrait timeline scrolls past 32 channels and fetches later listings without retuning', async ({page}) => {
+    await page.setViewportSize({width: 390, height: 844});
+    let windows = 0;
+    await page.route('**/api/guide?*', async route => {
+        const response = await route.fetch();
+        const data = await response.json();
+        const sample = data.channels[0];
+        for (let i = 13; i <= 80; i++) {
+            data.channels.push({...sample, id: String(i + 1000), name: 'Station ' + i, channel_number: i});
+        }
+        windows++;
+        await route.fulfill({response, json: data});
+    });
+    await page.goto('/watch');
+    const grid = page.getByRole('region', { name: 'Live TV timeline' });
+    await expect(grid.locator('.playing')).toBeVisible();
+    const tuned = await grid.locator('.playing .station-name strong').innerText();
+    await grid.evaluate(el => el.scrollTop = el.scrollHeight);
+    await expect(grid.getByText('Station 80', {exact:true})).toBeVisible();
+    const width = await grid.evaluate(el => el.scrollWidth);
+    await grid.evaluate(el => el.scrollLeft = el.scrollWidth);
+    await expect.poll(() => windows).toBeGreaterThan(1);
+    await expect.poll(() => grid.evaluate(el => el.scrollWidth)).toBeGreaterThan(width);
+    await grid.getByRole('button', {name: /Now/}).tap();
+    await grid.evaluate(el => el.scrollTop = 0);
+    await expect(grid.locator('.playing .station-name strong')).toHaveText(tuned);
 });

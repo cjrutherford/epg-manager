@@ -334,6 +334,12 @@ the parity checklist and the known gaps.
 
 ---
 
+## Live TV and optional Optimistic Tanuki integration
+
+Touch devices open Live TV on a scrollable timeline. Swipe across to browse time, down to browse channels, or choose **Quick list**. Use **Now** to return to the current program. The player can collapse in portrait and the landscape divider adjusts the split.
+
+Standalone operation needs no Optimistic Tanuki services. The [OT integration preview](docs/ot-integration.md) documents the proposed gateway contract, local checks and activation limits. Leave it disabled on production installations until the gateway and clients have been verified together.
+
 ## Environment Variables
 
 | Variable | Default | Description |

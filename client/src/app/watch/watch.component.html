@@ -156,6 +156,9 @@
         >
           <lucide-icon name="help-circle" class="icon"></lucide-icon>
         </button>
+        @if (viewer.active) {
+          <button class="icon-btn" title="Sign out of this server" (click)="viewer.signOut()"><lucide-icon name="log-out"/></button>
+        }
         <!-- Theme Picker -->
         <div class="theme-picker-container">
           <button
@@ -181,6 +184,14 @@
   </header>
   }
 
+  @if (resumeChoice; as choice) {
+    <app-modal title="Where should playback resume?" heading="h3" (closed)="resumeChoice = undefined">
+      <p>{{choice.recording.program_title}}</p>
+      @for (position of choice.choices; track position.revision) {
+        <button class="btn btn-secondary" (click)="playSystemRecording(choice.recording,position)">{{positionLabel(position)}}</button>
+      }
+    </app-modal>
+  }
   @if (dvrOpen) {
     <aside class="recordings-library glass-card">
       <div class="recordings-head">
@@ -205,6 +216,21 @@
         </div>
       </div>
 
+      @if (viewer.active) {
+        <details>
+          <summary>Private viewing history and reminders</summary>
+          <p>Your recording share code on this server</p>
+          <code style="overflow-wrap:anywhere">{{viewer.session?.viewer}}</code>
+          @for (r of library.reminders(); track r.item) {
+            <p>{{r.value.title}} · {{r.value.at | date:'short'}}
+              <button class="btn btn-secondary" (click)="library.reminder(r.item,r.value.title,r.value.at!)">Cancel reminder</button>
+            </p>
+          }
+          @for (r of library.history().slice(0,10); track r.item) {
+            <p>{{r.value.title}} · {{r.value.at | date:'short'}}</p>
+          }
+        </details>
+      }
       <div class="recording-tabs">
         <button
           [class.active]="recordingsTab === 'my'"
@@ -378,6 +404,14 @@
                     <span>{{ fmtBytes(recordingSize(rec)) }}</span>
                   </div>
                   <div class="recording-actions">
+                    @if (rec.owned) {
+                      <details>
+                        <summary>Share recording</summary>
+                        <input #member placeholder="Member share code" aria-label="Member share code">
+                        <button class="btn btn-secondary" (click)="library.share(rec.id,member.value,true)">Grant access</button>
+                        <button class="btn btn-secondary" (click)="library.share(rec.id,member.value,false)">Revoke</button>
+                      </details>
+                    }
                     @if (rec.status === "completed" && rec.url) {
                       <button
                         class="btn btn-primary small-btn"
@@ -478,7 +512,10 @@
                 <small>No current or upcoming programs found.</small>
               }
             </div>
-            @if (serverRecorder && watchScheduleSelectedProgram?.title) {
+            @if (viewer.active && reminderKey()) {
+              <button class="btn btn-secondary" (click)="toggleReminder()">{{hasReminder() ? 'Cancel reminder' : 'Remind me at start'}}</button>
+            }
+            @if (!viewer.active && serverRecorder && watchScheduleSelectedProgram?.title) {
               <label class="schedule-checkbox">
                 <input
                   type="checkbox"
@@ -567,6 +604,7 @@
   <!-- ═══ MAIN CONTENT — layout driven by guideLayout + guideOpen ═══ -->
   <div
     class="content-area"
+    [class.collapsed-video]="videoCollapsed"
     [class.browsing]="!guideOpen && channelListOpen && channels.length > 0"
     [class.layout-overlay]="!guideOpen || guideLayout === 'overlay'"
     [class.layout-side]="guideOpen && guideLayout === 'side'"
@@ -1204,7 +1242,7 @@
                     <div class="guide-channel-info">
                       @if (ch.channel_number) {
                         <div class="guide-channel-number">
-                          {{ ch.channel_number }}
+                          {{ ch.channel_number }} @if (viewer.active) { · {{counts[ch.id] ?? 0}} watching }
                         </div>
                       }
                       <div class="guide-channel-name" [title]="ch.name">
@@ -1304,7 +1342,7 @@
                   <div class="guide-channel-info">
                     @if (ch.channel_number) {
                       <div class="guide-channel-number">
-                        {{ ch.channel_number }}
+                        {{ ch.channel_number }} @if (viewer.active) { · {{counts[ch.id] ?? 0}} watching }
                       </div>
                     }
                     <div class="guide-channel-name" [title]="ch.name">

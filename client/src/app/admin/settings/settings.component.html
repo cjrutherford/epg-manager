@@ -126,6 +126,30 @@
         }
     </div>
 
+    @if (installation; as ot) {
+      <section id="tanuki" class="glass-card settings-card">
+        <h2>Optimistic Tanuki</h2>
+        @if (ot.connected) {
+          <p>{{ot.serverId}} · {{ot.listed ? 'Listed' : 'Unlisted'}} · {{ot.issuer}}</p>
+          <p>Connected mode requires OT sign-in for viewers. Local administrator access remains separate.</p>
+        } @else {
+          <p>Standalone. Connecting lets any signed-in OT member with the address watch live TV after consent.</p>
+          <details>
+            <summary>Prepare registration · preview</summary>
+            <p>Requires a compatible OT gateway at {{ot.issuer}} and a public HTTPS address. Registration alone does not activate viewer sign-in.</p>
+            <label>Public server origin
+              <input class="themed-input" type="url" [(ngModel)]="publicOrigin" (ngModelChange)="registrationUrl=''">
+            </label>
+            <label><input type="checkbox" [(ngModel)]="listed" (ngModelChange)="registrationUrl=''"> List in the OT members directory</label>
+            <button class="btn btn-secondary" (click)="prepareRegistration()">Create verification challenge</button>
+            @if (registrationUrl) {
+              <p>Complete verification within 10 minutes. Configure the issued server ID and key on this host before restarting.</p>
+              <a [href]="registrationUrl" target="_blank" rel="noreferrer">Continue to Optimistic Tanuki</a>
+            }
+          </details>
+        }
+      </section>
+    }
     <div class="settings-save-bar">
         <span class="settings-save-state">{{ dirty ? 'Unsaved changes' : 'All changes saved' }}</span>
         <button type="button" class="btn btn-primary" (click)="saveConfig()" [disabled]="savingConfig || !dirty">

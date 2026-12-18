@@ -1,0 +1,45 @@
+:host {
+    display: block;
+    flex: 1;
+    overflow: auto;
+    padding: 12px;
+}
+nav {
+    display: flex;
+    gap: 4px;
+}
+button,
+input,
+select {
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--tint);
+    border: 1px solid var(--edge);
+    color: inherit;
+    font: inherit;
+    max-width: 100%;
+}
+button,
+summary {
+    cursor: pointer;
+}
+button[aria-pressed='true'],
+a,
+summary {
+    color: var(--accent);
+}
+article,
+details {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--edge);
+}
+label,
+input,
+select {
+    display: block;
+    margin: 10px 0;
+}
+small,
+p {
+    color: var(--muted);
+}
