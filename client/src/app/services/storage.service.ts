@@ -13,7 +13,14 @@ export class StorageService {
         this.isBrowser = isPlatformBrowser(platformId);
     }
 
-    async init(): Promise<void> {
+    private viewer = '';
+    async init(viewer = ''): Promise<void> {
+        if (this.viewer !== viewer) {
+            this.viewer = viewer;
+            this.initialized = false;
+            this.backendFavorites.clear();
+            this.backendHidden.clear();
+        }
         if (this.initialized || !this.isBrowser) {
             this.initialized = true;
             return;
@@ -45,6 +52,7 @@ export class StorageService {
     }
 
     private getLocalFavorites(): Set<string> {
+        if (this.viewer) return new Set();
         if (!this.isBrowser) return new Set();
         try {
             const saved = localStorage.getItem('tuner_daemon_favorites');
@@ -53,6 +61,7 @@ export class StorageService {
     }
 
     private getLocalHiddenChannels(): Set<string> {
+        if (this.viewer) return new Set();
         if (!this.isBrowser) return new Set();
         try {
             const saved = localStorage.getItem('tuner_daemon_hidden_channels');
@@ -62,12 +71,12 @@ export class StorageService {
 
     private saveLocalFavorites(favorites: Set<string>): void {
         if (!this.isBrowser) return;
-        localStorage.setItem('tuner_daemon_favorites', JSON.stringify([...favorites]));
+        if (!this.viewer) localStorage.setItem('tuner_daemon_favorites', JSON.stringify([...favorites]));
     }
 
     private saveLocalHidden(hidden: Set<string>): void {
         if (!this.isBrowser) return;
-        localStorage.setItem('tuner_daemon_hidden_channels', JSON.stringify([...hidden]));
+        if (!this.viewer) localStorage.setItem('tuner_daemon_hidden_channels', JSON.stringify([...hidden]));
     }
 
     // ── Favorites ───────────────────────────────
@@ -133,11 +142,11 @@ export class StorageService {
     // ── Last Channel ────────────────────────────
     getLastChannel(): string | null {
         if (!this.isBrowser) return null;
-        return localStorage.getItem('tuner_daemon_last_channel');
+        return localStorage.getItem('tuner_daemon_last_channel' + this.viewer);
     }
 
     setLastChannel(channelId: string): void {
-        if (this.isBrowser) localStorage.setItem('tuner_daemon_last_channel', channelId);
+        if (this.isBrowser) localStorage.setItem('tuner_daemon_last_channel' + this.viewer, channelId);
     }
 
     // ── Volume ──────────────────────────────────

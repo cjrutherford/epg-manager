@@ -1,3 +1,4 @@
+import { initViewerStore } from './services/ot/viewer-session';
 import { createClient } from "@libsql/client";
 import * as fs from 'fs';
 import * as path from 'path';
@@ -513,6 +514,8 @@ export async function initDb() {
       created_at INTEGER DEFAULT (unixepoch())
     )
   `);
+
+  await initViewerStore(db);
 
   // Admin sessions — tokens are stored hashed so a database read does not
   // hand over live sessions.

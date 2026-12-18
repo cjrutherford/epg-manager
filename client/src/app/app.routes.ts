@@ -1,9 +1,15 @@
+import { viewerGuard } from './services/viewer-session.service';
 import { Routes } from '@angular/router';
 
 export const routes: Routes = [
     { path: '', redirectTo: 'watch', pathMatch: 'full' },
     {
+        path: 'sign-in',
+        loadComponent: () => import('./watch/viewer-login.component').then(m => m.ViewerLoginComponent)
+    },
+    {
         path: 'watch',
+        canActivate: [viewerGuard],
         loadComponent: () => import('./watch/watch.component').then(m => m.WatchComponent)
     },
     {

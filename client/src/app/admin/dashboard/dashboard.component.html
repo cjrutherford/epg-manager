@@ -43,6 +43,7 @@
         <app-setup-checklist [hasSource]="hasSourceConfigured" [hasChannels]="hasChannels"
             [hasPrograms]="!!dataState?.hasPrograms" [hasWatched]="hasWatched"
             (runSync)="runFullSync()"></app-setup-checklist>
+        <a class="btn btn-secondary" routerLink="/admin/settings" fragment="tanuki">Optional · Connect Optimistic Tanuki</a>
     </ng-template>
     @if (!hasChannels || !dataState?.hasPrograms) {
         <ng-container *ngTemplateOutlet="setup"></ng-container>

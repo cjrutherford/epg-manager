@@ -1,3 +1,4 @@
+import { ViewerSession } from './viewer-session.service';
 import { Injectable } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from './api.service';
@@ -64,6 +65,7 @@ export class DvrService {
     constructor(
         private api: ApiService,
         private auth: AuthService,
+        private viewer: ViewerSession,
         private clientRecordings: ClientRecordingService
     ) { }
 
@@ -100,12 +102,12 @@ export class DvrService {
     /**
      * Where a recording will go if the caller does not say.
      *
-     * The server recorder needs an admin session; without one the browser is
+     * The server recorder needs an admin or connected viewer session. Otherwise the browser is
      * the only option. Signed in, the server wins — it keeps recording after
      * the tab closes.
      */
     preferredDestination(): RecordingDestination {
-        return this.auth.isAuthenticatedSync ? 'server' : 'browser';
+        return this.viewer.active || this.auth.isAuthenticatedSync ? 'server' : 'browser';
     }
 
     describeDestination(destination: RecordingDestination): string {

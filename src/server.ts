@@ -1,3 +1,8 @@
+import { mountRegistration } from './services/ot/registration';
+import { startSync } from './services/ot/sync';
+import { connection } from './services/ot/connection';
+import { mountViewers } from './services/ot/viewer-session';
+import { mountViewerDvr, recordingAccess } from './services/ot/viewer-dvr';
 import { StreamAnalyzer } from './services/stream-analyzer';
 import { streamSource, readStreamOverrides } from './services/stream-overrides';
 import { isRefreshDue, type SourceDescriptor } from './services/sources/descriptor';
@@ -99,6 +104,12 @@ eventBus.on('log', (entry: any) => {
 
 app.use(express.json());
 
+const installation = connection(process.env);
+if (installation && isWeakPassword(ADMIN_PASSWORD)) throw new Error('Set a strong ADMIN_PASSWORD before connecting to OT');
+mountRegistration(app, requireAuth, DB_DIR, installation);
+mountViewers(app, db, installation, hasValidSession);
+if (installation) mountViewerDvr(app, db, checkScheduledRecordings);
+
 // Backend runs purely as an API server
 
 // Players refresh the redirect target directly. Restart a lost encoder here too.
@@ -173,6 +184,7 @@ app.use('/files/iptv-org-playlists', requireAuth, express.static(path.join(DB_DI
 
 // Output playlist and guide files (accessible at root or /files/ for backward compatibility)
 const servePlaylistM3u = async (req: express.Request, res: express.Response) => {
+    if (installation && !hasValidSession(req)) return res.sendStatus(403);
     const m3uPath = path.join(DB_DIR, 'playlist.m3u');
     if (fs.existsSync(m3uPath)) {
         setOpenCorsHeaders(req, res);
@@ -1400,9 +1412,18 @@ async function verifyResetScopeCoverage() {
     }
 }
 
+let stopViewerSync: (() => void) | undefined;
 async function startServer() {
     emitLog("Initializing database...", "info");
     await initDb();
+    // Losing OT configuration must not turn previously private recordings into public files.
+    const marker = path.join(DB_DIR, '.ot-connected');
+    if (installation) {
+        if (!fs.existsSync(marker)) fs.writeFileSync(marker, '1', {flag:'wx',mode:0o600});
+    } else if (fs.existsSync(marker)) {
+        throw new Error('This database was connected to OT. Restore installation configuration before serving media.');
+    }
+    if (installation && process.env.TD_OT_KEY_FILE) stopViewerSync = startSync(db, installation, process.env.TD_OT_KEY_FILE);
 
     // Older databases register playlists during the schema backfill. Reconcile
     // labels and add/remove entries from the live configuration on every boot,
@@ -1508,6 +1529,7 @@ async function shutdown(signal: string): Promise<void> {
 
     try {
         // 1. Stop taking on new work
+        stopViewerSync?.();
         stopRecordingScheduler();
         if (activePipeline) {
             activePipeline.cancel();
@@ -2423,9 +2445,12 @@ app.post('/api/dvr', requireAuth, async (req: any, res: any) => {
 // GET /api/recordings/system - Public read-only DVR listing for the watch UI
 app.get('/api/recordings/system', async (req: any, res: any) => {
     try {
-        const result = await db.execute(`
+        const viewer = res.locals.viewer;
+        const result = await db.execute({sql: `
             SELECT
                 sr.*,
+                ${viewer ? 'EXISTS(SELECT 1 FROM viewer_recordings WHERE recording=sr.id AND owner=?) AS owned,' : ''}
+
                 c.name as channel_fallback_name,
                 c.tvg_logo as channel_logo,
                 ep.icon as program_icon
@@ -2436,9 +2461,10 @@ app.get('/api/recordings/system', async (req: any, res: any) => {
                 ON ep.channel_id = COALESCE(mo.epg_id, c.matched_epg_id)
                 AND ep.title = sr.program_title
                 AND ep.start = strftime('%Y%m%d%H%M%S', sr.start_time) || ' +0000'
+            ${viewer ? 'WHERE ' + recordingAccess : ''}
             ORDER BY sr.start_time DESC
-        `);
-        res.json(result.rows.map((row: any) => mapSystemRecordingRow(row)));
+        `, args: viewer ? [viewer, viewer, viewer] : []});
+        res.json(result.rows.map((row: any) => ({...mapSystemRecordingRow(row), ...(viewer ? {owned:!!row.owned} : {})})));
     } catch (e: any) {
         res.status(500).json({ error: e.message });
     }
@@ -3390,7 +3416,7 @@ app.get('/api/channel/:id/programs', async (req, res) => {
         // Get the channel and its effective EPG ID
         const chRes = await db.execute({
             sql: `
-                SELECT c.*, COALESCE(mo.epg_id, c.matched_epg_id) as effective_epg_id
+                SELECT c.id, c.name, c.group_title, c.channel_number, c.tvg_logo, COALESCE(mo.epg_id, c.matched_epg_id) as effective_epg_id
                 FROM channels c
                 LEFT JOIN manual_overrides mo ON c.id = mo.channel_id
                 WHERE c.id = ?

@@ -16,6 +16,15 @@ services:
       - PORT=3000
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin}
       - DB_DIR=/app/data
+      - TD_OT_ISSUER
+      - TD_PUBLIC_ORIGIN
+      - TD_OT_SERVER_ID
+      - TD_OT_KEY_FILE
+      - TD_OT_LISTED
+      - TD_OT_REGISTRATION_ISSUER
+      - TD_VIEWER_MAX_JOBS
+      - TD_VIEWER_MAX_MINUTES
+      - TD_VIEWER_MAX_BYTES
     volumes:
       - epg-data:/app/data
       # Uncomment to sync recordings to host:

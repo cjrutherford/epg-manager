@@ -1,0 +1,46 @@
+<div #viewport class="viewport" role="region" aria-label="Live TV timeline" tabindex="0" (scroll)="measure()">
+    <div class="sheet" [style.--duration]="slots.length * slotWidth + 'px'" [style.--row]="rowHeight + 'px'">
+        <div class="times">
+            <button class="station-name" (click)="now()">↤ Now</button>
+            @for (label of slots; track $index) { <span [style.width.px]="slotWidth">{{ label }}</span> }
+            <button (click)="more()" [disabled]="loading">
+                {{ loading ? 'Loading…' : failed ? 'Retry' : 'Later →' }}
+            </button>
+        </div>
+        <div [style.height.px]="first * rowHeight"></div>
+        @for (c of channels.slice(first, first + count); track c.id) {
+        <div class="line" [class.playing]="watch.currentChannel?.id === c.id && !watch.playingRecording">
+            <button class="station-name" (click)="tune.emit(c)" [title]="c.name">
+                <small>{{ c.channel_number }}</small
+                ><strong>{{ c.name }}</strong> @if (watch.viewer.active) {
+                <small>{{ watch.counts[c.id] ?? 0 }} watching</small> }
+            </button>
+            <div class="track">
+                @for (item of airings(c); track $index) {
+                <button
+                    class="airing"
+                    [class.live]="item.start <= watch.currentTimeMs && watch.currentTimeMs < item.stop"
+                    [style.left.px]="item.left"
+                    [style.width.px]="item.width"
+                    (click)="choose(c, item.program, item.start)"
+                    [title]="item.program.title"
+                >
+                    <strong>{{ item.program.title }}</strong>
+                    <small>{{ watch.fmtTimeRange(item.program.start, item.program.stop) }}</small>
+                </button>
+                } @empty { <button class="missing" (click)="tune.emit(c)">No listings · Watch live</button> }
+                @if (watch.currentTimeMs >= start) {
+                <i [style.left.px]="x(watch.currentTimeMs)"></i>
+                }
+            </div>
+        </div>
+        } @empty {
+        <p>{{ watch.guideLoading ? 'Loading guide…' : 'No channels found' }}</p>
+        }
+        <div
+            [style.height.px]="
+                channels.length > first + count ? (channels.length - first - count) * rowHeight : 0
+            "
+        ></div>
+    </div>
+</div>

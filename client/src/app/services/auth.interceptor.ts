@@ -35,5 +35,5 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
 /** Auth endpoints manage their own credentials; everything else under /api gets the token. */
 function isApiRequest(url: string): boolean {
-    return url.includes('/api/') && !url.includes('/api/auth');
+    return url.startsWith('/api/') && !url.startsWith('/api/auth') && !url.startsWith('/api/viewer/');
 }

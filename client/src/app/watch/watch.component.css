@@ -823,3 +823,8 @@ video {
 @media (max-width: 360px) {
     .topbar-left { display: none; }
 }
+
+@media (orientation: portrait) {
+    .browsing.collapsed-video .top-row { display: none; }
+    .browsing.collapsed-video .web-list { height: 100%; }
+}

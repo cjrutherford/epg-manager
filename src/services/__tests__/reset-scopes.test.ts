@@ -29,12 +29,18 @@ const LIVE_SCHEMA = [
   'channel_grab_status',
   'channel_site_status',
   'tvmaze_cache',
+  'viewer_state',
+  'viewer_grants',
+  'viewer_shares',
+  'viewer_recordings',
+  'viewer_preferences',
   'scheduled_recordings',
   'dvr_series_rules',
   'metadata_overrides',
   'channel_favorites',
   'channel_hidden',
   'sync_jobs',
+  'viewer_sessions',
   'admin_sessions'
 ];
 

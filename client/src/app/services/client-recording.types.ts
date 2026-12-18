@@ -41,6 +41,7 @@ export interface ClientRecordingScheduleInput {
 }
 
 export interface SystemRecording {
+    owned?: boolean;
     id: number;
     source: 'system';
     channel_id: string;
