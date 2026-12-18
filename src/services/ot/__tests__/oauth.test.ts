@@ -85,6 +85,52 @@ test('one-time OT sign-in binds the browser and installation, survives issuer ou
         available = false;
         const guide = () => fetch(origin + '/api/guide', { headers: { cookie: session.split(';')[0] } });
         expect((await guide()).status).toBe(200);
+        const viewerHeaders = { cookie: session.split(';')[0], origin, 'Content-Type': 'application/json' };
+        const post = (path: string, body: object, source = origin) =>
+            fetch(origin + '/api/viewer/' + path, {
+                method: 'POST',
+                headers: { ...viewerHeaders, origin: source },
+                body: JSON.stringify(body),
+            });
+        const episode = { item: 'episode-1', title: 'Pilot' };
+        expect((await post('state/history', episode, 'https://other.example')).status).toBe(403);
+        for (const [kind, value] of Object.entries({
+            history: {},
+            progress: { seconds: 0, resolves: ['revision-1', 'revision-2'] },
+            reminder: { active: false, at: 123 },
+        })) {
+            const path = 'state/' + kind;
+            expect((await post(path, { ...episode, ...value })).status).toBe(204);
+            const read = await fetch(origin + '/api/viewer/' + path, { headers: viewerHeaders });
+            expect(await read.json()).toMatchObject([
+                { item: episode.item, value: { title: 'Pilot', ...value } },
+            ]);
+        }
+        for (const invalid of [
+            { item: null },
+            { item: '' },
+            { item: 'x'.repeat(513) },
+            { title: false },
+            { title: 'x'.repeat(301) },
+            { seconds: -1 },
+            { seconds: '10' },
+            { resolves: 'id' },
+            { resolves: [1] },
+        ]) {
+            expect((await post('state/progress', { ...episode, seconds: 5, ...invalid })).status).toBe(400);
+        }
+        expect((await post('state/progress', { ...episode, seconds: 5 })).status).toBe(204);
+        expect((await post('state/reminder', { ...episode, active: true, at: 0.5 })).status).toBe(400);
+        expect((await post('state/reminder', { ...episode, at: 1 })).status).toBe(400);
+        expect((await post('state/unknown', episode)).status).toBe(400);
+        for (const invalid of [{}, { player: 'bad id' }, { player: 'web', channel: 1 }]) {
+            expect((await post('activity', invalid)).status).toBe(400);
+        }
+        // A keepalive without media reads must never count as a viewer.
+        for (const channel of ['news', null]) {
+            const activity = await post('activity', { player: 'web', channel });
+            expect(await activity.json()).toEqual({});
+        }
         await db.execute('UPDATE viewer_sessions SET expires=0');
         expect((await guide()).status).toBe(401);
         expect((await db.execute('SELECT generation FROM viewer_grants')).rows[0].generation).toBe('first');

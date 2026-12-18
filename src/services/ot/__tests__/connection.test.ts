@@ -62,3 +62,25 @@ test('two players for one viewer count once per channel and expire independently
     activity.endSession('A');
     expect(activity.counts(30200)).toEqual({});
 });
+
+test('installation configuration requires a valid server ID and canonical secure origins outside loopback', () => {
+    const env = {
+        TD_OT_ISSUER: config.issuer,
+        TD_PUBLIC_ORIGIN: config.origin,
+        TD_OT_SERVER_ID: config.serverId,
+    };
+    expect(connection(env)).toEqual(config);
+    expect(
+        connection({ ...env, TD_OT_LISTED: 'true', TD_PUBLIC_ORIGIN: 'http://127.0.0.1:3000' })
+    ).toMatchObject({ listed: true, origin: 'http://127.0.0.1:3000' });
+    for (const overrides of [
+        { TD_OT_ISSUER: '' },
+        { TD_OT_SERVER_ID: '' },
+        { TD_OT_SERVER_ID: 'bad id' },
+        { TD_PUBLIC_ORIGIN: 'http://tv.example' },
+        { TD_OT_ISSUER: 'https://ot.example/path' },
+        { TD_PUBLIC_ORIGIN: 'ftp://localhost' },
+    ]) {
+        expect(() => connection({ ...env, ...overrides })).toThrow();
+    }
+});
