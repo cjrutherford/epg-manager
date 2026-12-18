@@ -251,6 +251,14 @@ test.describe('UX guardrails — failure and accessibility', () => {
         for (const route of ['dashboard', 'channels', 'sources', 'dvr', 'diagnostics', 'settings']) {
             await page.goto(`/admin/${route}`);
             await expect(page.locator('.page-header h1')).toBeVisible({ timeout: 15000 });
+            if (route === 'settings') {
+                // Closed details hide their contents from the accessibility tree and innerText.
+                const registration = page.locator('#tanuki details');
+                await registration.locator('summary').click();
+                await expect(registration.getByRole('button', {
+                    name: 'Create verification challenge', exact: true,
+                })).toBeVisible();
+            }
             expect(await unnamedButtons(page), `${route} has unnamed buttons`).toEqual([]);
         }
     });
