@@ -1,3 +1,4 @@
+import { ToastService } from './toast.service';
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { CanActivateFn, Router } from '@angular/router';
@@ -11,6 +12,7 @@ interface Session {
     serverId?: string;
     listed?: boolean;
     issuer?: string;
+    origin?: string;
     chat?: boolean;
 }
 
@@ -33,8 +35,43 @@ export class ViewerSession {
             else this.session = undefined;
         }
     }
-    signOut() {
-        this.http.post('/api/viewer/logout', {}).subscribe(() => location.replace('/watch'));
+    private toast = inject(ToastService);
+    private leaving = false;
+
+    async social(path: 'inbox' | 'feed' | 'watching' | 'recommendations' | 'logout', body?: object) {
+        const { issuer, serverId, viewer } = this.session ?? {};
+        if (!this.active || !issuer || !serverId || !viewer) throw new Error('Sign in to use OT');
+        const response = await fetch(issuer + '/api/tuner/v1/' + path, {
+            credentials: 'include',
+            redirect: 'error',
+            signal: AbortSignal.timeout(path === 'logout' ? 3000 : 8000),
+            method: body ? 'POST' : 'GET',
+            headers: {
+                'X-Tuner-Server': serverId,
+                'X-Tuner-Viewer': viewer,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(body),
+        });
+        if (!response.ok) throw response;
+        return response;
+    }
+
+    async signOut() {
+        if (this.leaving) return;
+        this.leaving = true;
+        // Local access must end even when OT is offline. Keep the separate background grant.
+        const remote = this.social('logout', {}).then(
+            () => true,
+            () => false
+        );
+        try {
+            await firstValueFrom(this.http.post('/api/viewer/logout', {}).pipe(timeout(8000)));
+            location.replace((await remote) ? '/watch' : '/watch?socialLogout=unconfirmed');
+        } catch {
+            this.leaving = false;
+            this.toast.show('This server could not sign you out. Please retry.', 'error');
+        }
     }
     update(player: string, channel: string | null) {
         return this.http.post<Record<string, number>>('/api/viewer/activity', { player, channel });

@@ -514,13 +514,12 @@ export class WatchComponent implements OnInit, OnDestroy {
             (this.phone || this.videoRef?.nativeElement && !this.videoRef.nativeElement.paused) ? this.currentChannel : null;
         this.lastPublished = channel?.id || '';
         try {
-            const response = await fetch(session.issuer+'/api/tuner/v1/watching', {
-                method:'POST', credentials:'include', redirect:'error', signal:AbortSignal.timeout(7000),
-                headers:{'Content-Type':'application/json','X-Tuner-Server':session.serverId!},
-                body:JSON.stringify({channel:channel?.id || null, title:channel ? this.activeProgram?.title : null,
-                  audience:'mutual',ttlSeconds:30}),
+            await this.viewer.social('watching', {
+                channel: channel?.id || null,
+                title: channel ? this.activeProgram?.title : null,
+                audience: 'mutual',
+                ttlSeconds: 30
             });
-            if (!response.ok) throw new Error();
         } catch {
             if (enabled) {
                 this.publishing = false;

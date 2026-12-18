@@ -23,7 +23,7 @@
             <option [ngValue]="true">OT followers</option>
         </select>
     </label>
-    @if (!followers) { <input aria-label="OT recipient" placeholder="OT handle" [(ngModel)]="recipient" /> }
+    @if (!followers) { <input aria-label="OT recipient" placeholder="OT profile name" [(ngModel)]="recipient" /> }
     <button [disabled]="sending || (!followers && !recipient.trim())" (click)="share()">Share program</button>
 </details>
 }

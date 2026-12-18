@@ -159,6 +159,7 @@ export function mountViewers(
     app.get('/api/viewer/session', (_, res) =>
         res.json({
             mode: 'connected',
+            origin: config.origin,
             authenticated: !!res.locals.viewer,
             expires: res.locals.expires,
             viewer: res.locals.viewer,
