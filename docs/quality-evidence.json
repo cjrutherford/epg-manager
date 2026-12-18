@@ -1,6 +1,6 @@
 {
   "updated": "2026-12-18",
-  "release": "0.9.2",
+  "release": "0.10.0",
   "metrics": {
     "initialCssReduction": 0.203,
     "duplicateCssRules": 0,
