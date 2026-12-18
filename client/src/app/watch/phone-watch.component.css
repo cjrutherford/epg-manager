@@ -40,7 +40,7 @@ google-cast-launcher { width: 26px; height: 26px; margin-inline: 6px; }
 .now { padding: 13px 8px 13px 17px; background: linear-gradient(120deg,var(--tint), transparent); }
 .summary { display: block; text-align: left; flex: 1; min-width: 0; }
 .summary > *, .tune span, .tune strong, .options span { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-small, .timing { font: 500 11px/1.6 var(--font-mono); color: var(--muted); }
+small, .timing { font: 500 var(--font-xs)/1.6 var(--font-mono); color: var(--muted); }
 .summary small { color: var(--accent); }
 .summary strong { font: 700 19px/1.25 var(--font-heading); margin: 4px 0;
     white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
@@ -57,7 +57,7 @@ b.wait::before { background: var(--muted); }
     border-block: 5px solid transparent; background-clip: padding-box;
 }
 .filters button.selected { background-color: var(--accent); color: var(--color-primary-text); }
-.filters span { font: 500 11px var(--font-mono); }
+.filters span { font: 500 var(--font-xs) var(--font-mono); }
 .list, .options { flex: 1; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
 .station { border-bottom: 1px solid var(--edge); padding: 0 8px 0 16px; }
 .tuned { background: var(--tint); box-shadow: inset 3px 0 var(--accent); }
@@ -71,7 +71,7 @@ b.wait::before { background: var(--muted); }
 .saved { color: var(--accent); background: var(--tint); border-radius: 50%; }
 .empty { padding: 20px; text-align: center; }
 nav { border-top: 1px solid var(--edge); background: var(--bg-glass-strong); padding: 4px 0; }
-nav button { flex: 1; flex-direction: column; gap: 5px; height: 56px; font: 600 11px var(--font-body); color: var(--muted); }
+nav button { flex: 1; flex-direction: column; gap: 5px; height: 56px; font: 600 var(--font-xs) var(--font-body); color: var(--muted); }
 .options { padding: 14px 20px; position: relative; }
 .options button, .options a, .options > div { width: 100%; min-height: 58px; justify-content: flex-start; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--edge); }
 .options span, app-language-menu { margin-left: auto; }

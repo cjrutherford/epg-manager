@@ -563,7 +563,7 @@ video {
     .guide-channel-name { font-size: var(--font-sm); }
     .fav-star { width: 44px; height: 44px; }
     .prog-title { font-size: var(--font-xs); }
-    .guide-program .prog-time { font-size: 10px; }
+    .guide-program .prog-time { font-size: var(--font-xs); }
 
     .layout-guide-only .top-row { height: 30%; min-height: 140px; }
     .layout-guide-only .channel-info-block { width: 200px; }
