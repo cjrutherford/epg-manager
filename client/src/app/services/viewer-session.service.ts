@@ -1,3 +1,4 @@
+import { serverUrl } from './server-url';
 import { ToastService } from './toast.service';
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
@@ -82,6 +83,7 @@ export const viewerGuard: CanActivateFn = async (route) => {
     if (typeof window === 'undefined') return true;
     const viewer = inject(ViewerSession);
     const router = inject(Router);
+    if (!serverUrl()) return router.createUrlTree(['/sign-in']);
     await viewer.restore();
     if (!viewer.session || (viewer.session.mode === 'connected' && !viewer.active)) {
         return router.createUrlTree(['/sign-in'], { queryParams: route.queryParams });

@@ -59,7 +59,7 @@ final class TvChrome {
         brand(top);
         section = text("", 19, WHITE, heading);
         top.addView(section, flex(1));
-        settings = text("←  Server    " + android.net.Uri.parse(server).getAuthority(), 14, LIGHT, body);
+        settings = text(server.isEmpty() ? "Add a server" : "←  Server    " + android.net.Uri.parse(server).getAuthority(), 14, LIGHT, body);
         settings.setMaxWidth(dp(340));
         settings.setBackground(rounded(0x24e8a854, 14));
         top.addView(settings, -2, dp(30));

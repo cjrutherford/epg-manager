@@ -31,8 +31,19 @@ android {
             versionNameSuffix "-tv"
         }
     }
+    signingConfigs {
+        if (System.getenv("TD_RELEASE_STORE")) {
+            release {
+                storeFile file(System.getenv("TD_RELEASE_STORE"))
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            if (System.getenv("TD_RELEASE_STORE")) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

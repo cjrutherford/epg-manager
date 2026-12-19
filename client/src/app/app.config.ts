@@ -1,3 +1,4 @@
+import { serverUrl as resolveServerUrl } from './services/server-url';
 import { ApplicationConfig, importProvidersFrom } from '@angular/core';
 import { provideRouter } from '@angular/router';
 import { provideHttpClient, withInterceptors, HttpInterceptorFn } from '@angular/common/http';
@@ -8,20 +9,7 @@ import { LucideAngularModule, Star, Circle, Repeat, Square, GripHorizontal, Colu
 
 const serverUrlInterceptor: HttpInterceptorFn = (req, next) => {
   if (typeof window !== 'undefined') {
-    let serverUrl = localStorage.getItem('tuner_daemon_server_url');
-    if (!serverUrl) {
-      const origin = window.location.origin || '';
-      if (origin.startsWith('capacitor:') || 
-          origin === 'http://localhost' || 
-          origin === 'https://localhost' || 
-          origin.startsWith('file:')) {
-        serverUrl = 'https://teevee.christopherrutherford.net';
-      } else if (origin.includes(':4200')) {
-        serverUrl = 'http://localhost:3000';
-      } else {
-        serverUrl = origin;
-      }
-    }
+    const serverUrl = resolveServerUrl();
     if (serverUrl && req.url.startsWith('/api/')) {
       const base = serverUrl.replace(/\/+$/, '');
       const clone = req.clone({

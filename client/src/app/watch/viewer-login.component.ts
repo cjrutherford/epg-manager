@@ -1,3 +1,4 @@
+import { serverUrl } from '../services/server-url';
 import { Component, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ViewerSession } from '../services/viewer-session.service';
@@ -7,7 +8,9 @@ import { ViewerSession } from '../services/viewer-session.service';
     imports: [RouterLink],
     template: ` <main class="glass-card">
         <h1>Tuner Daemon</h1>
-        @if (viewer.session?.mode === 'connected') {
+        @if (firstRun) {
+        <p>Connect to your Tuner Daemon server to load its channels and guide.</p>
+        } @else if (viewer.session?.mode === 'connected') {
         <p>
             This server uses Optimistic Tanuki. Review the owner, data access and retention settings before
             connecting.
@@ -29,23 +32,26 @@ import { ViewerSession } from '../services/viewer-session.service';
         <p role="alert">Unable to check this server’s connection.</p>
         <a class="btn btn-primary" routerLink="/watch">Try again</a>
         }
-        <details>
-            <summary>Choose another server</summary>
+        <details [open]="firstRun">
+            <summary>{{ firstRun ? 'Connect to a server' : 'Choose another server' }}</summary>
+            <form (submit)="$event.preventDefault(); connect(address.value)">
             <label>Server URL <input #address type="url" placeholder="https://tv.example.org" /></label>
-            <button class="btn btn-secondary" (click)="connect(address.value)">Connect</button>
+            <button type="submit" class="btn btn-primary">Connect</button>
+            </form>
             @if (invalid) {
             <p role="alert">Enter an HTTP or HTTPS server address without a path.</p>
             }
         </details>
-        <a routerLink="/admin">Manage server</a>
+        @if (!firstRun) { <a routerLink="/admin">Manage server</a> }
     </main>`,
     styles: [
-        ':host{display:grid;place-items:center;min-height:100dvh}main{max-width:26rem;padding:2rem;display:grid;gap:1rem;margin:1rem}',
+        ':host{display:grid;place-items:center;min-height:100dvh}main{max-width:26rem;padding:2rem;display:grid;gap:1rem;margin:1rem}form,label{display:grid;gap:.75rem;margin-top:.75rem}input{min-width:0;padding:.75rem;font-size:1rem}',
     ],
 })
 export class ViewerLoginComponent {
     viewer = inject(ViewerSession);
     private query = inject(ActivatedRoute).snapshot.queryParamMap;
+    readonly firstRun = typeof window !== 'undefined' && !serverUrl();
     invalid = false;
     connect(value: string) {
         try {

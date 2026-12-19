@@ -49,6 +49,9 @@ jobs:
       # Before anything is published under this name: a release tagged v1.4.0
       # that ships a binary reporting 0.1.0 is worse than no version at all,
       # because it will be believed.
+      - name: Require a version tag
+        run: '[[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+
       - name: The tag matches every version in the repository
         run: npx ts-node scripts/set-version.ts --check "${GITHUB_REF_NAME}"
 
@@ -161,6 +164,8 @@ jobs:
             BUILD_TIME=${{ fromJSON(steps.meta.outputs.json).tags[0] || github.ref_name }}
 
   android:
+    permissions:
+      contents: read
     name: Build the installers
     runs-on: ubuntu-24.04
     needs: verify
@@ -184,7 +189,7 @@ jobs:
 
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools'
+          packages: 'platform-tools build-tools;36.0.0'
 
       - run: npm ci
 
@@ -207,55 +212,27 @@ jobs:
           fi
           npx cap sync android
 
-      # Debug builds are signed with the standard debug key, which means they
-      # install by side-load without anyone holding a release keystore. When a
-      # keystore is configured the signed release build is produced instead.
-      - name: Build debug APKs
-        if: env.KEYSTORE == ''
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          cd client/android
-          ./gradlew assembleMobileDebug assembleTvDebug --no-daemon
-
-      - name: Build signed release APKs
-        if: env.KEYSTORE != ''
+      - name: Build and verify signed APKs and Play bundles
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          cd client/android
-          echo "$KEYSTORE" | base64 -d > release.keystore
-          ./gradlew assembleMobileRelease assembleTvRelease --no-daemon \
-            -Pandroid.injected.signing.store.file="$PWD/release.keystore" \
-            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          rm -f release.keystore
+        run: bash scripts/play/build-android.sh
 
-      # A new CI debug certificate cannot update an existing installation.
-      # Keep those builds clearly separate from the stable release key.
-      - name: Name the APKs after the release
-        run: |
-          set -euo pipefail
-          mkdir -p dist-apk
-          version="${{ needs.verify.outputs.version }}"
-          for flavour in mobile tv; do
-            base="client/android/app/build/outputs/apk/$flavour"
-            variant=release
-            if [[ ! -f "$base/release/app-$flavour-release.apk" ]]; then
-              variant=debug
-            fi
-            cp "$base/$variant/app-$flavour-$variant.apk" "dist-apk/tuner-daemon-$flavour-$version-$variant.apk"
-          done
-          ls -la dist-apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-bundles
+          path: dist-aab/*.aab
+          if-no-files-found: error
+          retention-days: 30
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-apks
           path: dist-apk/*.apk
+          if-no-files-found: error
           retention-days: 30
 
   publish:
@@ -340,3 +317,39 @@ jobs:
           files: |
             dist-apk/*-release.apk
             docker-compose.yml
+
+  play:
+    name: Google Play internal testing
+    needs: [verify, publish]
+    if: >-
+      github.repository == 'cjrutherford/epg-manager' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      (vars.PLAY_MOBILE_INTERNAL == 'true' || vars.PLAY_TV_INTERNAL == 'true')
+    environment: google-play-internal
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-bundles
+          path: dist-aab
+      - name: Request a short-lived Play Publisher token
+        id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          create_credentials_file: false
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+      - name: Update enabled internal tracks
+        env:
+          PLAY_TOKEN: ${{ steps.auth.outputs.access_token }}
+          PLAY_MOBILE_INTERNAL: ${{ vars.PLAY_MOBILE_INTERNAL }}
+          PLAY_TV_INTERNAL: ${{ vars.PLAY_TV_INTERNAL }}
+        run: python3 scripts/play/publish.py "${{ needs.verify.outputs.version }}"

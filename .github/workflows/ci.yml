@@ -249,7 +249,7 @@ jobs:
     name: Package Android APKs
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')) || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     needs: [build, unit-tests]
     steps:
@@ -284,87 +284,17 @@ jobs:
           npx ng build --configuration mobile
           npx cap sync android
 
-      - name: Build debug APKs
-        if: env.KEYSTORE == ''
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          cd client/android
-          ./gradlew assembleMobileDebug assembleTvDebug --no-daemon
+      - name: Test internal track publishing without Google credentials
+        run: python3 -B -m unittest discover -s scripts/play
 
-      - name: Build signed release APKs
-        if: env.KEYSTORE != ''
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          cd client/android
-          echo "$KEYSTORE" | base64 -d > release.keystore
-          ./gradlew assembleMobileRelease assembleTvRelease --no-daemon \
-            -Pandroid.injected.signing.store.file="$PWD/release.keystore" \
-            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          rm -f release.keystore
-
-      - name: Package and name APK artifacts
-        run: |
-          set -euo pipefail
-          mkdir -p dist-apk
-          short_sha=$(git rev-parse --short HEAD)
-          version=$(node -p "require('./package.json').version")
-          found=0
-          for flavour in mobile tv; do
-            for apk in $(find client/android/app/build/outputs/apk/"$flavour" -name "app-${flavour}-*.apk" 2>/dev/null); do
-              cp "$apk" "dist-apk/tuner-daemon-${flavour}-v${version}.apk"
-              cp "$apk" "dist-apk/tuner-daemon-${flavour}-v${version}-${short_sha}.apk"
-              found=$((found + 1))
-            done
-          done
-          if [ "$found" -eq 0 ]; then
-            echo "No APKs were produced." >&2
-            find client/android/app/build/outputs -name '*.apk' >&2 || true
-            exit 1
-          fi
-          ls -la dist-apk
+      - name: Build debug APKs and check release bundle packaging
+        working-directory: client/android
+        run: ./gradlew assembleMobileDebug assembleTvDebug bundleMobileRelease bundleTvRelease --no-daemon
 
       - name: Upload Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: android-apks
-          path: dist-apk/*.apk
+          path: client/android/app/build/outputs/apk/*/debug/*.apk
+          if-no-files-found: error
           retention-days: 30
-
-      - name: Attach APKs to GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          version=$(node -p "require('./package.json').version")
-          tag="v${version}"
-          commit_msg=$(git log -1 --pretty=%B)
-
-          if echo "$commit_msg" | grep -qE "^chore(\(main\))?: release"; then
-            echo "Release commit detected for version $version. Checking for GitHub release $tag..."
-            for i in $(seq 1 12); do
-              if gh release view "$tag" >/dev/null 2>&1; then
-                echo "Release $tag is ready. Uploading APKs..."
-                gh release upload "$tag" dist-apk/*.apk --clobber
-                exit 0
-              fi
-              echo "Waiting for Release $tag to appear (attempt $i/12)..."
-              sleep 5
-            done
-            echo "Notice: Release $tag was not found after 60s."
-          else
-            tag_sha=$(gh api repos/${{ github.repository }}/git/ref/tags/${tag} --jq .object.sha 2>/dev/null || true)
-            if [ -n "$tag_sha" ] && [ "$tag_sha" = "${{ github.sha }}" ]; then
-              echo "Current commit matches release tag $tag; uploading APKs..."
-              gh release upload "$tag" dist-apk/*.apk --clobber
-            else
-              echo "Not a release commit; skipping release asset upload."
-            fi
-          fi

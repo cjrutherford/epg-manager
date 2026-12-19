@@ -81,7 +81,17 @@ test('Android tablet guide shows listings and sends resized video bounds to Mini
             },
         });
     });
+    const sessions: string[] = [];
+    page.on('request', req => {
+        if (req.url().includes('/api/viewer/session')) sessions.push(req.url());
+    });
     await page.goto('/watch');
+    await expect(page.getByText('Connect to a server', { exact: true })).toBeVisible();
+    expect(sessions).toEqual([]);
+    await page.getByLabel('Server URL').fill(new URL(page.url()).origin);
+    await page.getByRole('button', { name: 'Connect', exact: true }).tap();
+    await expect(page.locator('.deck .screen')).toBeVisible();
+    await page.reload();
     const screen = page.locator('.deck .screen');
     await expect(screen).toBeVisible();
     const grid = page.getByRole('region', { name: 'Live TV timeline' });
