@@ -55,6 +55,7 @@
           }
         </button>
         <button class="fav" [class.saved]="w.isFavorite(channel.id)" (click)="favorite(channel)" aria-label="Favorite current channel" [attr.aria-pressed]="w.isFavorite(channel.id)"><lucide-icon name="heart" [strokeWidth]="1.8"/></button>
+        @if (show) { <button class="rec-now" (click)="record(channel,show)" aria-label="Record this programme"><lucide-icon name="circle-dot"/></button> }
         <button (click)="toggleSchedule()" aria-label="Channel schedule"><lucide-icon [name]="schedule ? 'chevron-down' : 'calendar-days'"/></button>
       </div>
     }
@@ -66,6 +67,7 @@
       <div class="options">
         <h2>Settings</h2>
         @if (w.viewer.active) { <button (click)="w.viewer.signOut()">Sign out of this server</button> }
+        @else if (w.viewer.session?.mode === 'connected') { <a routerLink="/sign-in" [queryParams]="{channel: channel?.id || ''}"><lucide-icon name="log-in"/>Sign in</a> }
         <button (click)="w.serverSettingsOpen=true"><lucide-icon name="server"/>Server <span>{{w.serverUrl}}</span></button>
         <button (click)="w.toggleThemePicker($event)" [attr.aria-expanded]="w.themePickerOpen"><lucide-icon name="palette"/>Appearance</button>
         @if (w.themePickerOpen) { <app-theme-menu (selected)="w.themePickerOpen=false" (closed)="w.themePickerOpen=false"/> }
@@ -80,7 +82,11 @@
       <div class="options">
         <button (click)="schedule=false"><lucide-icon name="chevron-left"/>Channel guide</button>
         @for (p of channel.programs; track $index) {
-          <article><small>{{w.fmtTimeRange(p.start,p.stop)}}</small><h3>{{p.title}}</h3><p>{{p.description}}</p></article>
+          <article>
+            <div class="row"><div><small>{{w.fmtTimeRange(p.start,p.stop)}}</small><h3>{{p.title}}</h3></div>
+              @if (scheduled(channel,p)) { <span class="badge">Scheduled</span> }
+              @else if (recordable(p)) { <button class="rec" (click)="record(channel,p)" [attr.aria-label]="'Record ' + p.title"><lucide-icon name="circle-dot"/>Record</button> }
+            </div><p>{{p.description}}</p></article>
         } @empty { <p>No listings for this channel yet.</p> }
         <button (click)="w.openWatchScheduleModal()"><lucide-icon name="calendar-days"/>Schedule recording</button>
       </div>
@@ -130,7 +136,9 @@
         @for (c of results.slice(0,limit); track c.id) {
           @let current = w.getCurrentProgram(c);
           <div class="station" [class.tuned]="c.id===channel?.id && !w.playingRecording">
-            <button class="tune" (click)="tune(c)" [attr.aria-current]="c.id===channel?.id">
+            <button class="tune" (click)="tapTune(c)" (pointerdown)="pressStart(c,$event)" (pointermove)="pressMove($event)"
+              (pointerup)="pressEnd()" (pointercancel)="pressEnd()" (pointerleave)="pressEnd()" (contextmenu)="menu(c,$event)"
+              [attr.aria-current]="c.id===channel?.id" aria-haspopup="dialog">
               <img [src]="c.logo ? w.resolveUrl(c.logo) : '/assets/mascot.jpg'" loading="lazy" [appImageFallback]="c.name" alt="">
               <span><strong>{{name(c)}}</strong><span>{{current?.title || 'No listing available'}}</span>
                 @if (current?.start && current?.stop) { <small>{{w.fmtTimeRange(current.start,current.stop)}}</small> }
@@ -157,4 +165,16 @@
   <button (click)="w.dvrOpen=true;w.loadRecordings()"><lucide-icon name="film"/>Recordings</button>
   <button [class.active]="tab==='more'" (click)="setTab('more')"><lucide-icon name="settings"/>Settings</button>
 </nav>
+}
+@if (sheet) {
+  @let nxt = nextProgram(sheet);
+  @let air = w.getCurrentProgram(sheet);
+  <div class="scrim" (click)="closeSheet()"></div>
+  <div class="sheet" role="dialog" aria-modal="true" [attr.aria-label]="'Record on ' + name(sheet)" (keydown.escape)="closeSheet()">
+    <h3>{{name(sheet)}}</h3>
+    @if (air) { <button (click)="record(sheet, air)"><lucide-icon name="circle-dot"/>Record now airing: {{air.title}}</button> }
+    @if (nxt) { <button (click)="record(sheet, nxt)"><lucide-icon name="circle-dot"/>Record up next: {{nxt.title}}</button> }
+    @if (!air && !nxt) { <p>No listings to record.</p> }
+    <button (click)="closeSheet()">Cancel</button>
+  </div>
 }

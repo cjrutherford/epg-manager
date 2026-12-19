@@ -134,3 +134,19 @@ article h3, article p { margin: 4px 0; }
 @media (orientation: portrait) { .deck.collapsed { display: none; } }
 @media (orientation: landscape) { .collapse { display: none; } }
 .browser { position: relative; }
+
+.tune { -webkit-touch-callout: none; user-select: none; }
+article .row { display: flex; align-items: center; gap: 10px; }
+article .row > div { flex: 1; min-width: 0; }
+.rec { flex: 0 0 auto; padding: 0 14px; border-radius: 14px; background: var(--tint); color: var(--accent); font-weight: 600; font-size: 14px; }
+.badge { font: 600 var(--font-xs) var(--font-body); color: var(--accent); padding: 0 8px; }
+.rec-now { color: var(--color-danger); }
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 40; }
+.sheet {
+    position: fixed; inset: auto 0 0 0; z-index: 41; padding: 8px 16px calc(12px + env(safe-area-inset-bottom));
+    background: var(--bg-glass-strong, var(--bg-deep)); border-top: 1px solid var(--edge); border-radius: 18px 18px 0 0;
+    backdrop-filter: blur(16px);
+}
+.sheet h3 { margin: 8px 0; font: 700 16px var(--font-heading); }
+.sheet button { width: 100%; min-height: 52px; justify-content: flex-start; border-bottom: 1px solid var(--edge); text-align: left; }
+.sheet lucide-icon { color: var(--color-danger); }
