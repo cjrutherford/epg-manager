@@ -2,7 +2,8 @@ import { change, syncSchema } from './sync';
 import { mountPlaybackProof } from './playback-proof';
 import type { Client } from '@libsql/client';
 import type { Express, Request, RequestHandler } from 'express';
-import { authorize, Connection, digest, exchange, nonce } from './connection';
+import { authorize, Connection, digest, exchange, nonce, OtConnection } from './connection';
+import { mountWhenConnected } from './hot';
 import { mountPairing, pairingSchema } from './viewer-pairing';
 import { ViewerActivity } from '../viewer-activity';
 
@@ -31,15 +32,25 @@ function cookie(req: Request, name: string) {
 export function mountViewers(
     app: Express,
     db: Client,
-    config: Connection | null,
+    connected: Connection | null | OtConnection,
     admin: (req: Request) => boolean
 ) {
-    if (!config) {
-        app.get('/api/viewer/session', (_, res) =>
-            res.set('Cache-Control', 'no-store').json({ mode: 'standalone' })
-        );
-        return;
-    }
+    const ot = connected instanceof OtConnection ? connected : OtConnection.fixed(connected);
+    // Answered here while no viewer layer is active. Once connected the router below takes over.
+    app.get('/api/viewer/session', (_, res, next) => {
+        if (ot.viewer()) return next();
+        res.set('Cache-Control', 'no-store').json({ mode: 'standalone' });
+    });
+    mountWhenConnected(app, ot, (o) => o.viewer(), (app, config) => mountConnected(app, db, config, admin, ot));
+}
+
+function mountConnected(
+    app: Express,
+    db: Client,
+    config: Connection,
+    admin: (req: Request) => boolean,
+    ot: OtConnection
+) {
     const activity = new ViewerActivity();
     const sessionHash = (token: string) => digest(JSON.stringify([config.issuer, config.serverId, token]));
     const options = {
@@ -174,7 +185,7 @@ export function mountViewers(
             serverId: config.serverId,
             listed: config.listed,
             issuer: config.issuer,
-            chat: !!process.env.TD_OT_KEY_FILE,
+            chat: !!ot.keyFile(),
         })
     );
     app.post(
@@ -201,7 +212,7 @@ export function mountViewers(
             return next();
         res.status(401).json({ error: 'Viewer sign-in required' });
     });
-    const active = mountPlaybackProof(app, db, config);
+    const active = mountPlaybackProof(app, db, config, ot.keyFile());
     app.post(
         '/api/viewer/activity',
         handle(async (req, res) => {

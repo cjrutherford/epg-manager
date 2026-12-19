@@ -1,5 +1,7 @@
 import type { Client } from '@libsql/client';
 import type { Express, RequestHandler } from 'express';
+import type { OtConnection } from './connection';
+import { mountWhenConnected } from './hot';
 
 export const recordingAccess = `EXISTS (SELECT 1 FROM viewer_recordings own WHERE own.recording=sr.id
     AND (own.owner=? OR EXISTS (SELECT 1 FROM viewer_shares s WHERE s.recording=sr.id AND s.viewer=?)))`;
@@ -19,8 +21,14 @@ export function mountViewerDvr(
     app: Express,
     db: Client,
     start: () => Promise<unknown>,
-    ops?: RecordingOps
+    ops?: RecordingOps,
+    ot?: OtConnection
 ) {
+    if (!ot) return mountRoutes(app, db, start, ops);
+    mountWhenConnected(app, ot, (o) => o.viewer(), (router) => mountRoutes(router, db, start, ops));
+}
+
+function mountRoutes(app: Express, db: Client, start: () => Promise<unknown>, ops?: RecordingOps) {
     const maxJobs = limit('TD_VIEWER_MAX_JOBS', 5);
     const maxMinutes = limit('TD_VIEWER_MAX_MINUTES', 240);
     const maxBytes = limit('TD_VIEWER_MAX_BYTES', 10737418240);

@@ -1,6 +1,8 @@
 import { mountRegistration } from './services/ot/registration';
+import { mountOtPairing } from './services/ot/pairing';
+import { hiddenFromGuests, mountHiddenRecordings, notViewerOwned } from './services/ot/hidden-recordings';
 import { startSync } from './services/ot/sync';
-import { connection } from './services/ot/connection';
+import { OtConnection } from './services/ot/connection';
 import { mountViewers } from './services/ot/viewer-session';
 import { mountViewerDvr, recordingAccess } from './services/ot/viewer-dvr';
 import { StreamAnalyzer } from './services/stream-analyzer';
@@ -9,7 +11,7 @@ import { isRefreshDue, type SourceDescriptor } from './services/sources/descript
 import { guideCoverage, guideTime } from './services/guide-refresh';
 import './services/patch-axios';
 import express from 'express';
-import { initDb, db, DB_DIR, getSetting } from './db';
+import { initDb, db, DB_DIR, getSetting, setSetting } from './db';
 // Playlist service removed
 import axios from 'axios';
 import { parse } from 'iptv-playlist-parser';
@@ -104,11 +106,19 @@ eventBus.on('log', (entry: any) => {
 
 app.use(express.json());
 
-const installation = connection(process.env);
-if (installation && isWeakPassword(ADMIN_PASSWORD)) throw new Error('Set a strong ADMIN_PASSWORD before connecting to OT');
-mountRegistration(app, requireAuth, DB_DIR, installation);
-mountViewers(app, db, installation, hasValidSession);
-if (installation) mountViewerDvr(app, db, checkScheduledRecordings, { cancel: cancelRec, stop: stopRecording });
+// Environment variables win. Otherwise pairing stores the connection in the settings table.
+const ot = new OtConnection({
+    env: process.env,
+    store: { get: getSetting, set: setSetting },
+    keyFile: path.join(DB_DIR, 'ot-installation.pem'),
+});
+const otMarker = path.join(DB_DIR, '.ot-connected');
+const hideViewerRecordings = hiddenFromGuests(ot, () => fs.existsSync(otMarker), hasValidSession);
+mountRegistration(app, requireAuth, DB_DIR, ot);
+mountOtPairing(app, requireAuth, { ot, dir: DB_DIR, weakPassword: () => isWeakPassword(ADMIN_PASSWORD) });
+mountViewers(app, db, ot, hasValidSession);
+mountViewerDvr(app, db, checkScheduledRecordings, { cancel: cancelRec, stop: stopRecording }, ot);
+mountHiddenRecordings(app, db, hideViewerRecordings);
 
 // Backend runs purely as an API server
 
@@ -184,7 +194,7 @@ app.use('/files/iptv-org-playlists', requireAuth, express.static(path.join(DB_DI
 
 // Output playlist and guide files (accessible at root or /files/ for backward compatibility)
 const servePlaylistM3u = async (req: express.Request, res: express.Response) => {
-    if (installation && !hasValidSession(req)) return res.sendStatus(403);
+    if (ot.viewer() && !hasValidSession(req)) return res.sendStatus(403);
     const m3uPath = path.join(DB_DIR, 'playlist.m3u');
     if (fs.existsSync(m3uPath)) {
         setOpenCorsHeaders(req, res);
@@ -1417,13 +1427,22 @@ async function startServer() {
     emitLog("Initializing database...", "info");
     await initDb();
     // Losing OT configuration must not turn previously private recordings into public files.
-    const marker = path.join(DB_DIR, '.ot-connected');
-    if (installation) {
-        if (!fs.existsSync(marker)) fs.writeFileSync(marker, '1', {flag:'wx',mode:0o600});
-    } else if (fs.existsSync(marker)) {
+    await ot.load();
+    if (ot.get() && isWeakPassword(ADMIN_PASSWORD)) throw new Error('Set a strong ADMIN_PASSWORD before connecting to OT');
+    if (!ot.get() && fs.existsSync(otMarker)) {
         throw new Error('This database was connected to OT. Restore installation configuration before serving media.');
     }
-    if (installation && process.env.TD_OT_KEY_FILE) stopViewerSync = startSync(db, installation, process.env.TD_OT_KEY_FILE);
+    // Connecting at runtime marks the database; sync follows the connection without a restart.
+    const follow = () => {
+        stopViewerSync?.();
+        stopViewerSync = undefined;
+        const config = ot.get(), file = ot.keyFile();
+        if (!config) return;
+        if (!fs.existsSync(otMarker)) fs.writeFileSync(otMarker, '1', {flag:'wx',mode:0o600});
+        if (file && fs.existsSync(file)) stopViewerSync = startSync(db, config, file);
+    };
+    ot.on('change', follow);
+    follow();
 
     // Older databases register playlists during the schema backfill. Reconcile
     // labels and add/remove entries from the live configuration on every boot,
@@ -2461,7 +2480,7 @@ app.get('/api/recordings/system', async (req: any, res: any) => {
                 ON ep.channel_id = COALESCE(mo.epg_id, c.matched_epg_id)
                 AND ep.title = sr.program_title
                 AND ep.start = strftime('%Y%m%d%H%M%S', sr.start_time) || ' +0000'
-            ${viewer ? 'WHERE ' + recordingAccess : ''}
+            ${viewer ? 'WHERE ' + recordingAccess : hideViewerRecordings(req, res) ? 'WHERE ' + notViewerOwned : ''}
             ORDER BY sr.start_time DESC
         `, args: viewer ? [viewer, viewer, viewer] : []});
         res.json(result.rows.map((row: any) => ({...mapSystemRecordingRow(row), ...(viewer ? {owned:!!row.owned} : {})})));
