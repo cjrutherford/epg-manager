@@ -136,6 +136,7 @@ for (const offline of [false, true]) {
                 'title',
                 'Fixture Channel 02'
             );
+            await page.getByRole('button', { name: 'Settings', exact: true }).tap();
             await page.getByRole('button', { name: 'Sign out of this server' }).tap();
             await expect(page.getByRole('link', { name: 'Sign in with Optimistic Tanuki' })).toBeVisible();
             expect(remote).toBe(true);

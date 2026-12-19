@@ -71,7 +71,7 @@ button {
     inset-block: 1px;
     height: auto;
     border: 1px solid var(--bg-deep);
-    border-radius: 9px;
+    border-radius: var(--watch-airing-radius);
     background: var(--tint);
 }
 .airing.live {
@@ -89,7 +89,7 @@ small {
     overflow: hidden;
 }
 strong {
-    font-size: 13px;
+    font: var(--watch-airing-font);
 }
 small,
 .missing,

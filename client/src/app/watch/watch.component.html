@@ -107,9 +107,16 @@
     </div>
   </div>
 } @else {
-  @if (phone) {
+  @if (touchLayout) {
     <app-phone-watch [watch]="this">
-      <video #videoPlayer playsinline controls [hidden]="!localVideo" (ended)="backToLive()"></video>
+      @if (phone) {
+        <video #videoPlayer playsinline controls [hidden]="!localVideo" (ended)="backToLive()"></video>
+      } @else {
+        <video #videoPlayer playsinline crossorigin="anonymous" aria-label="Live TV stream"
+          [hidden]="isCasting || !!error || !currentChannel && !playingRecording"
+          [controls]="!!playingRecording" (play)="onResumed()" (pause)="paused = true"
+          (ended)="playingRecording && backToLive()"></video>
+      }
     </app-phone-watch>
   } @else {
   <!-- Top Bar -->
@@ -576,7 +583,7 @@
     </app-modal>
   }
 
-  @if (!phone) {
+  @if (!touchLayout) {
   <!-- ── No-data empty state ─────────────────────────────────────────── -->
   @if (isEmpty) {
     <div class="watch-empty-state">
