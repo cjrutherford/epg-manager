@@ -1,4 +1,4 @@
-package com.hopefulaspirationsindustries.tunerdeamon;
+package com.hopefulaspirationsindustries.tunerdaemon;
 
 import android.content.Context;
 import androidx.media3.datasource.DefaultHttpDataSource;

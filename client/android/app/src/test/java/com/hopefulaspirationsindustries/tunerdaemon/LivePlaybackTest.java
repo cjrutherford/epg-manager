@@ -1,4 +1,4 @@
-package com.hopefulaspirationsindustries.tunerdeamon;
+package com.hopefulaspirationsindustries.tunerdaemon;
 
 import org.junit.Test;
 import static org.junit.Assert.*;

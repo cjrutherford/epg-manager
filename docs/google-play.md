@@ -7,8 +7,8 @@ verification. A Play error after publication leaves the GitHub release intact.
 
 | App | Application ID | Internal track | Repository variable |
 | --- | --- | --- | --- |
-| Phone and tablet | `com.hopefulaspirationsindustries.tunerdeamon.mobile` | `qa` | `PLAY_MOBILE_INTERNAL` |
-| Android TV | `com.hopefulaspirationsindustries.tunerdeamon.tv` | `tv:qa` | `PLAY_TV_INTERNAL` |
+| Phone and tablet | `com.hopefulaspirationsindustries.tunerdaemon.mobile` | `qa` | `PLAY_MOBILE_INTERNAL` |
+| Android TV | `com.hopefulaspirationsindustries.tunerdaemon.tv` | `tv:qa` | `PLAY_TV_INTERNAL` |
 
 ## First release for each package
 
