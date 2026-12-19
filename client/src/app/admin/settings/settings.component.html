@@ -126,27 +126,41 @@
         }
     </div>
 
-    @if (installation; as ot) {
+    @if (ot; as ot) {
       <section id="tanuki" class="glass-card settings-card">
         <h2>Optimistic Tanuki</h2>
         @if (ot.connected) {
-          <p>{{ot.serverId}} · {{ot.listed ? 'Listed' : 'Unlisted'}} · {{ot.issuer}}</p>
-          <p>Connected mode requires OT sign-in for viewers. Local administrator access remains separate.</p>
+          <p>Server {{ot.serverId}} · {{ot.listed ? 'Listed' : 'Unlisted'}} · {{ot.issuer}}@if (ot.owner) { · owner {{ot.owner}} }</p>
+          @if (ot.fingerprint) { <p>Key fingerprint <code>{{ot.fingerprint}}</code></p> }
+          @if (ot.managed) {
+            <p>Managed by environment variables (TD_OT_ISSUER, TD_PUBLIC_ORIGIN, TD_OT_SERVER_ID). Change them and restart to alter this connection.</p>
+            <ul>
+              <li>Issuer: {{ot.issuer}}</li>
+              <li>Origin: {{ot.origin}}</li>
+              <li>Server ID: {{ot.serverId}}</li>
+              <li>Listed: {{ot.listed ? 'yes' : 'no'}}</li>
+            </ul>
+          } @else {
+            <button class="btn btn-secondary" style="color:var(--color-danger);" (click)="disconnectOt()">Disconnect</button>
+          }
+          @if (!ot.origin) {
+            <p>Social and viewer sign-in need a public HTTPS address. Sync still works.</p>
+          }
+        } @else if (otPairing; as pairing) {
+          <p>Open Optimistic Tanuki, sign in and approve this server.</p>
+          <p><strong style="font-size:1.6rem;letter-spacing:0.15em;">{{pairing.userCode}}</strong></p>
+          <p><a [href]="pairing.link" target="_blank" rel="noreferrer">Open on Optimistic Tanuki</a></p>
+          <p>Expires in {{otSecondsLeft}}s@if (pairing.fingerprint) { · confirm the key fingerprint matches: <code>{{pairing.fingerprint}}</code> }</p>
         } @else {
           <p>Standalone. Connecting lets any signed-in OT member with the address watch live TV after consent.</p>
-          <details>
-            <summary>Prepare registration · preview</summary>
-            <p>Requires a compatible OT gateway at {{ot.issuer}} and a public HTTPS address. Registration alone does not activate viewer sign-in.</p>
-            <label>Public server origin
-              <input class="themed-input" type="url" [(ngModel)]="publicOrigin" (ngModelChange)="registrationUrl=''">
-            </label>
-            <label><input type="checkbox" [(ngModel)]="listed" (ngModelChange)="registrationUrl=''"> List in the OT members directory</label>
-            <button class="btn btn-secondary" (click)="prepareRegistration()">Create verification challenge</button>
-            @if (registrationUrl) {
-              <p>Complete verification within 10 minutes. Configure the issued server ID and key on this host before restarting.</p>
-              <a [href]="registrationUrl" target="_blank" rel="noreferrer">Continue to Optimistic Tanuki</a>
-            }
-          </details>
+          <label><input type="checkbox" [(ngModel)]="otListed"> List in the OT members directory</label>
+          @if (otHttps) {
+            <button class="btn btn-primary" [disabled]="otBusy" (click)="connectRedirect()">Connect to Optimistic Tanuki</button>
+            <p><a href="javascript:void(0)" (click)="connectWithCode()">Use a pairing code instead</a></p>
+          } @else {
+            <button class="btn btn-primary" [disabled]="otBusy" (click)="connectWithCode()">Connect with a pairing code</button>
+            <p>This server has no public HTTPS address, so it connects as home network only. Social and viewer sign-in need a public HTTPS address.</p>
+          }
         }
       </section>
     }
