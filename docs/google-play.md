@@ -7,8 +7,8 @@ verification. A Play error after publication leaves the GitHub release intact.
 
 | App | Application ID | Internal track | Repository variable |
 | --- | --- | --- | --- |
-| Phone and tablet | `com.hopefulaspirationsindustries.tunerdeamon.mobile` | `qa` | `PLAY_MOBILE_INTERNAL` |
-| Android TV | `com.hopefulaspirationsindustries.tunerdeamon.tv` | `tv:qa` | `PLAY_TV_INTERNAL` |
+| Phone and tablet | `com.hopefulaspirationsindustries.tunerdaemon.mobile` | `qa` | `PLAY_MOBILE_INTERNAL` |
+| Android TV | `com.hopefulaspirationsindustries.tunerdaemon.tv` | `tv:qa` | `PLAY_TV_INTERNAL` |
 
 ## First release for each package
 
@@ -21,7 +21,7 @@ verification. A Play error after publication leaves the GitHub release intact.
    option to export and upload your existing app signing key. Follow the
    Console's PEPK instructions locally for the existing PKCS12 key. Check the
    app signing certificate SHA-256 for both apps against
-   `1e27dfe48badba166e78ca599e38d089c7fed3d369d97574b19b6563236a6c1c`.
+   `7d850daeb5e087ff221cc8ae9c590c2d2b381c7c911c069ee148fda8ee7be416`.
    A Google-generated replacement would break updates from GitHub APKs.
    Keep the offline backup. Never upload a raw keystore as an artifact.
    This pipeline signs APKs and AABs with that same certificate. If you register
@@ -72,8 +72,11 @@ assertion.workflow_ref == 'cjrutherford/epg-manager/.github/workflows/release.ym
 - Set each ready app's switch in the table to lowercase `true` in **repository**
   Actions variables. The job condition runs before environment variables are
   available. Leave a switch unset until the first internal release exists.
-  Keep `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
-  and `ANDROID_KEY_PASSWORD` in Actions secrets. Routine CI does not consume them.
+  Keep `HAI_ANDROID_KEYSTORE_BASE64`, `HAI_ANDROID_KEYSTORE_PASSWORD`, `HAI_ANDROID_KEY_ALIAS`
+  and `HAI_ANDROID_KEY_PASSWORD` in Actions secrets. They hold the Hopeful Aspirations
+  Industries key shared with Statocyst. The older `ANDROID_*` secrets hold the retired
+  EPG Manager key (`1e27dfe4…`) for the old `net.christopherrutherford.tunerdaemon.*` apps;
+  workflows no longer read them, but leave them in place unless an offline backup exists. Routine CI does not consume them.
 - On the next higher tag, check **Google Play internal testing** after GitHub
   publication. The job uses the [internal track identifiers](https://developers.google.com/android-publisher/tracks)
   and [edit transactions](https://developers.google.com/android-publisher/edits).

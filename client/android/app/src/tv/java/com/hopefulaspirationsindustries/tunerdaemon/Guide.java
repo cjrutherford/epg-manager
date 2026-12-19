@@ -1,4 +1,4 @@
-package com.hopefulaspirationsindustries.tunerdeamon;
+package com.hopefulaspirationsindustries.tunerdaemon;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

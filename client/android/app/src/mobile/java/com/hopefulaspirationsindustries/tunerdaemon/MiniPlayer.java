@@ -1,4 +1,4 @@
-package com.hopefulaspirationsindustries.tunerdeamon;
+package com.hopefulaspirationsindustries.tunerdaemon;
 
 import android.app.PictureInPictureParams;
 import android.content.pm.PackageManager;

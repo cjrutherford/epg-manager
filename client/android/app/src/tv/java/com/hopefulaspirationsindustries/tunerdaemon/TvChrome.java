@@ -1,4 +1,4 @@
-package com.hopefulaspirationsindustries.tunerdeamon;
+package com.hopefulaspirationsindustries.tunerdaemon;
 
 import android.app.Activity;
 import android.app.AlertDialog;

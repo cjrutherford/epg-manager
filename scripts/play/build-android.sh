@@ -22,7 +22,7 @@ for flavor in mobile tv; do
   # jarsigner exits successfully even for unsigned files. Also check the signer.
   jarsigner -verify "$bundle" >/dev/null
   fingerprint=$(keytool -printcert -jarfile "$bundle" -rfc | openssl x509 -outform DER | sha256sum | cut -d' ' -f1)
-  if [[ "$fingerprint" != "1e27dfe48badba166e78ca599e38d089c7fed3d369d97574b19b6563236a6c1c" ]]; then
+  if [[ "$fingerprint" != "7d850daeb5e087ff221cc8ae9c590c2d2b381c7c911c069ee148fda8ee7be416" ]]; then
     echo "Unexpected $flavor signing certificate" >&2
     exit 1
   fi

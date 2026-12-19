@@ -1,4 +1,4 @@
-package com.hopefulaspirationsindustries.tunerdeamon;
+package com.hopefulaspirationsindustries.tunerdaemon;
 
 import android.content.res.Configuration;
 import com.getcapacitor.BridgeActivity;
