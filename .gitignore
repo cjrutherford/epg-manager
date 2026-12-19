@@ -57,3 +57,4 @@ demo-data/
 .e2e-fixture/
 test-results/
 playwright-report/
+__pycache__/

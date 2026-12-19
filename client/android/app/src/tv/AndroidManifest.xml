@@ -3,7 +3,7 @@
     <uses-feature android:name="android.software.leanback" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:banner="@drawable/tv_banner">
-        <activity tools:replace="android:theme" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:name="net.christopherrutherford.tunerdaemon.MainActivity" android:exported="true">
+        <activity tools:replace="android:theme" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:name="com.hopefulaspirationsindustries.tunerdeamon.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

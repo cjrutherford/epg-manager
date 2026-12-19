@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "net.christopherrutherford.tunerdaemon"
+    namespace = "com.hopefulaspirationsindustries.tunerdeamon"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "net.christopherrutherford.tunerdaemon"
+        applicationId "com.hopefulaspirationsindustries.tunerdeamon"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1100
@@ -22,12 +22,12 @@ android {
     productFlavors {
         mobile {
             dimension "device"
-            applicationId "net.christopherrutherford.tunerdaemon.mobile"
+            applicationId "com.hopefulaspirationsindustries.tunerdeamon.mobile"
             versionNameSuffix "-mobile"
         }
         tv {
             dimension "device"
-            applicationId "net.christopherrutherford.tunerdaemon.tv"
+            applicationId "com.hopefulaspirationsindustries.tunerdeamon.tv"
             versionNameSuffix "-tv"
         }
     }

@@ -37,7 +37,7 @@ def publish(flavor, version, data, api=request):
     major, minor, patch = map(int, version.split("."))
     code = major * 10000 + minor * 100 + patch
     digest = hashlib.sha256(data).hexdigest()
-    edits = f"net.christopherrutherford.tunerdaemon.{flavor}/edits"
+    edits = f"com.hopefulaspirationsindustries.tunerdeamon.{flavor}/edits"
     edit = edits + "/" + api("POST", edits, {})["id"]
     committed = False
     try:
