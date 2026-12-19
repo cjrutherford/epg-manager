@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectorRef, Component, OnInit, Inject, PLATFORM_ID } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, OnDestroy, Inject, PLATFORM_ID } from '@angular/core';
 import { LucideAngularModule } from 'lucide-angular';
 import { PageHeaderComponent } from '../../shared/page-header.component';
 import { StatComponent } from '../../shared/stat.component';
@@ -18,7 +18,7 @@ import { ToastService } from '../../services/toast.service';
     templateUrl: './settings.component.html',
     styleUrl: './settings.component.css'
 })
-export class SettingsComponent implements OnInit {
+export class SettingsComponent implements OnInit, OnDestroy {
     epgDays = 2;
     savingConfig = false;
     dirty = false;
@@ -60,27 +60,116 @@ export class SettingsComponent implements OnInit {
         this.isBrowser = isPlatformBrowser(platformId);
     }
 
-    installation?: {issuer:string;connected:boolean;serverId?:string;listed?:boolean};
-    publicOrigin = '';
-    listed = false;
-    registrationUrl = '';
-    prepareRegistration() {
-        this.registrationUrl = '';
-        this.http.post<{url:string}>('/api/ot/registration',{origin:this.publicOrigin,listed:this.listed}).subscribe({
-            next: ({url})=>{this.registrationUrl=url;this.cdr.markForCheck();},
-            error: ()=>this.toast.show('Check the public HTTPS origin and installation key storage.','warning'),
+    // Optimistic Tanuki connection
+    ot?: {
+        connected: boolean; managed: boolean; issuer: string; serverId?: string; origin?: string;
+        listed?: boolean; owner?: string; connectedAt?: string; fingerprint?: string;
+    };
+    otListed = false;
+    otBusy = false;
+    otPairing?: {userCode: string; link: string; expiresAt: number; fingerprint?: string};
+    otSecondsLeft = 0;
+    private otTimer?: ReturnType<typeof setInterval>;
+
+    get otHttps() { return this.isBrowser && location.protocol === 'https:'; }
+
+    loadOt() {
+        this.http.get<NonNullable<typeof this.ot>>('/api/ot/connection').subscribe({
+            next: data => { this.ot = data; this.cdr.markForCheck(); },
+            error: () => {},
+        });
+    }
+
+    private otFail(message = 'Could not reach Optimistic Tanuki.') {
+        this.stopOtPolling();
+        this.otBusy = false;
+        this.otPairing = undefined;
+        this.toast.show(message, 'warning');
+        this.cdr.markForCheck();
+    }
+
+    connectRedirect() {
+        this.otBusy = true;
+        this.http.post<{url: string}>('/api/ot/connect/redirect', {origin: location.origin, listed: this.otListed}).subscribe({
+            next: ({url}) => { location.href = url; },
+            error: err => this.otFail(err?.error?.error || 'Could not start the connection.'),
+        });
+    }
+
+    connectWithCode() {
+        this.otBusy = true;
+        const body: Record<string, unknown> = {listed: this.otListed};
+        if (this.otHttps) body['origin'] = location.origin;
+        this.http.post<{user_code: string; verification_uri_complete: string; expires_in: number; fingerprint?: string}>(
+            '/api/ot/connect/device', body).subscribe({
+            next: r => {
+                this.otPairing = {userCode: r.user_code, link: r.verification_uri_complete,
+                    expiresAt: Date.now() + r.expires_in * 1000, fingerprint: r.fingerprint};
+                this.startOtPolling();
+                this.cdr.markForCheck();
+            },
+            error: err => this.otFail(err?.error?.error || 'Could not start pairing.'),
+        });
+    }
+
+    private startOtPolling() {
+        this.stopOtPolling();
+        this.otTimer = setInterval(() => {
+            if (this.otPairing) {
+                this.otSecondsLeft = Math.max(0, Math.round((this.otPairing.expiresAt - Date.now()) / 1000));
+            }
+            this.http.get<{status: string; reason?: string}>('/api/ot/connect/status').subscribe({
+                next: ({status, reason}) => {
+                    if (status === 'connected') {
+                        this.stopOtPolling();
+                        this.otBusy = false;
+                        this.otPairing = undefined;
+                        this.toast.show('Connected to Optimistic Tanuki.', 'success');
+                        this.loadOt();
+                    } else if (status === 'error') {
+                        this.otFail(reason === 'access_denied' ? 'Pairing was denied.' : 'Pairing failed or expired. Try again.');
+                    }
+                    this.cdr.markForCheck();
+                },
+                error: () => {},
+            });
+            this.cdr.markForCheck();
+        }, 2000);
+    }
+
+    private stopOtPolling() {
+        if (this.otTimer) clearInterval(this.otTimer);
+        this.otTimer = undefined;
+    }
+
+    async disconnectOt() {
+        if (!await this.confirm.ask({
+            title: 'Disconnect from Optimistic Tanuki?',
+            message: 'Viewer sign-in and sync stop. Recordings made by viewers stay private to administrators.',
+            confirmLabel: 'Disconnect',
+            destructive: true,
+        })) return;
+        this.http.post<{warning?: string}>('/api/ot/disconnect', {}).subscribe({
+            next: r => { if (r?.warning) this.toast.show(r.warning, 'warning'); this.loadOt(); },
+            error: () => this.toast.show('Could not disconnect.', 'warning'),
         });
     }
 
     ngOnInit(): void {
         if (this.isBrowser) {
-            this.publicOrigin = location.origin;
-            this.http.get<typeof this.installation>('/api/ot/installation').subscribe({
-                next: data=>{this.installation=data;this.cdr.markForCheck();},
-                error: ()=>{},
-            });
+            this.loadOt();
+            const result = new URLSearchParams(location.search);
+            if (result.get('ot') === 'error') {
+                this.toast.show('Optimistic Tanuki connection failed (' + (result.get('reason') || 'unknown') + ').', 'warning');
+            } else if (result.get('ot') === 'connected') {
+                this.toast.show('Connected to Optimistic Tanuki.', 'success');
+            }
         }
         this.loadAll();
+    }
+
+    ngOnDestroy(): void {
+        this.stopOtPolling();
     }
 
     async loadAll(): Promise<void> {

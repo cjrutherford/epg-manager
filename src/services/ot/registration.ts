@@ -1,17 +1,18 @@
-import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createPublicKey, sign } from 'node:crypto';
 import type { Express, RequestHandler } from 'express';
-import { Connection, nonce } from './connection';
+import { Connection, OtConnection, nonce } from './connection';
+import { loadOrCreateKey } from './installation-key';
 
+/** @deprecated Superseded by pairing (pairing.ts). Kept for one release. */
 export function mountRegistration(
     app: Express,
     admin: RequestHandler,
     dir: string,
-    current: Connection | null
+    config: Connection | null | OtConnection
 ) {
+    const holder = config instanceof OtConnection ? config : OtConnection.fixed(config);
     const issuer =
-        current?.issuer || process.env.TD_OT_REGISTRATION_ISSUER || 'https://optimistic-tanuki.com';
+        holder.get()?.issuer || process.env.TD_OT_REGISTRATION_ISSUER || 'https://optimistic-tanuki.com';
     let challenge:
         | {
               id: string;
@@ -23,6 +24,8 @@ export function mountRegistration(
           }
         | undefined;
     app.get('/api/ot/installation', admin, (_, res) => {
+        const current = holder.get();
+        res.set('Deprecation', 'true');
         res.set('Cache-Control', 'no-store').json({
             issuer,
             connected: !!current,
@@ -31,7 +34,7 @@ export function mountRegistration(
         });
     });
     app.post('/api/ot/registration', admin, (req, res) => {
-        if (current) return res.sendStatus(409);
+        if (holder.get()) return res.sendStatus(409);
         try {
             const origin = new URL(req.body.origin);
             if (
@@ -42,15 +45,7 @@ export function mountRegistration(
                 typeof req.body.listed !== 'boolean'
             )
                 return res.sendStatus(400);
-            const path = join(dir, 'ot-installation.pem');
-            if (!existsSync(path)) {
-                const key = generateKeyPairSync('ed25519').privateKey.export({
-                    format: 'pem',
-                    type: 'pkcs8',
-                });
-                writeFileSync(path, key, { flag: 'wx', mode: 0o600 });
-            }
-            const key = readFileSync(path);
+            const key = loadOrCreateKey(dir);
             const publicKey = createPublicKey(key).export({ format: 'jwk' });
             const id = nonce(),
                 expires = Date.now() + 600000;
@@ -72,6 +67,6 @@ export function mountRegistration(
     app.get('/api/ot/registration/:id', (req, res) => {
         if (!challenge || challenge.expires <= Date.now() || challenge.id !== req.params.id)
             return res.sendStatus(404);
-        res.set('Cache-Control', 'no-store').json(challenge);
+        res.set('Cache-Control', 'no-store').set('Deprecation', 'true').json(challenge);
     });
 }

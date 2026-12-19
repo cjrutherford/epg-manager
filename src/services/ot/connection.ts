@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { type JsonWebKey, createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
 
 export const clientId = 'tuner-daemon';
@@ -11,7 +12,7 @@ export interface Connection {
     listed: boolean;
 }
 
-function origin(value: string) {
+export function canonicalOrigin(value: string) {
     const url = new URL(value);
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     if (url.origin !== value || !(url.protocol === 'https:' || (local && url.protocol === 'http:'))) {
@@ -32,11 +33,125 @@ export function connection(env: NodeJS.ProcessEnv): Connection | null {
     )
         throw new Error('Incomplete OT installation configuration');
     return {
-        issuer: origin(TD_OT_ISSUER),
-        origin: origin(TD_PUBLIC_ORIGIN),
+        issuer: canonicalOrigin(TD_OT_ISSUER),
+        origin: canonicalOrigin(TD_PUBLIC_ORIGIN),
         serverId: TD_OT_SERVER_ID,
         listed: env.TD_OT_LISTED === 'true',
     };
+}
+
+export interface SettingsStore {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string): Promise<void>;
+}
+
+export interface PairedInstallation extends Connection {
+    owner?: string;
+}
+
+const SERVER_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+export const validServerId = (value: unknown): value is string =>
+    typeof value === 'string' && SERVER_ID.test(value);
+
+/**
+ * Holds the live OT connection. Environment variables win and make the holder
+ * read-only. Otherwise the connection comes from the settings table and can
+ * change at runtime. The Connection object is replaced, never mutated, so a
+ * consumer can compare identity to notice a change.
+ */
+export class OtConnection extends EventEmitter {
+    readonly managed: boolean;
+    owner?: string;
+    connectedAt?: string;
+    private current: Connection | null;
+    private readonly env: NodeJS.ProcessEnv;
+    private readonly store?: SettingsStore;
+    private readonly dbKeyFile?: string;
+    private fixedKeyFile?: string;
+
+    constructor(options: { env?: NodeJS.ProcessEnv; store?: SettingsStore; keyFile?: string } = {}) {
+        super();
+        this.env = options.env ?? {};
+        this.store = options.store;
+        this.dbKeyFile = options.keyFile;
+        this.current = connection(this.env);
+        this.managed = !!this.current;
+    }
+
+    // A fixed connection, as passed by callers that predate the holder.
+    static fixed(config: Connection | null, keyFile = process.env.TD_OT_KEY_FILE) {
+        const holder = new OtConnection();
+        holder.current = config;
+        (holder as { managed: boolean }).managed = true;
+        holder.fixedKeyFile = keyFile;
+        return holder;
+    }
+
+    get() {
+        return this.current;
+    }
+
+    // Viewer sign-in needs a public origin. A LAN-only pairing still syncs.
+    viewer() {
+        return this.current?.origin ? this.current : null;
+    }
+
+    keyFile() {
+        if (!this.current) return undefined;
+        if (this.fixedKeyFile !== undefined) return this.fixedKeyFile;
+        return this.managed ? this.env.TD_OT_KEY_FILE : this.dbKeyFile;
+    }
+
+    async load() {
+        if (this.managed || !this.store) return;
+        const read = async (key: string) => (await this.store!.get('ot.' + key)) || '';
+        const issuer = await read('issuer'),
+            serverId = await read('server_id'),
+            origin = await read('origin');
+        if (!issuer || !validServerId(serverId)) return;
+        try {
+            this.current = {
+                issuer: canonicalOrigin(issuer),
+                origin: origin ? canonicalOrigin(origin) : '',
+                serverId,
+                listed: (await read('listed')) === 'true',
+            };
+        } catch {
+            return;
+        }
+        this.owner = (await read('owner')) || undefined;
+        this.connectedAt = (await read('connected_at')) || undefined;
+        this.emit('change', this.current);
+    }
+
+    async set(result: PairedInstallation) {
+        if (this.managed) throw new Error('OT connection is managed by environment');
+        const connectedAt = new Date().toISOString();
+        if (this.store) {
+            const write = (key: string, value: string) => this.store!.set('ot.' + key, value);
+            await write('issuer', result.issuer);
+            await write('server_id', result.serverId);
+            await write('origin', result.origin);
+            await write('listed', String(result.listed));
+            await write('owner', result.owner ?? '');
+            await write('connected_at', connectedAt);
+        }
+        this.owner = result.owner;
+        this.connectedAt = connectedAt;
+        this.current = { issuer: result.issuer, origin: result.origin, serverId: result.serverId, listed: result.listed };
+        this.emit('change', this.current);
+    }
+
+    async clear() {
+        if (this.managed) throw new Error('OT connection is managed by environment');
+        if (this.store) {
+            for (const key of ['issuer', 'server_id', 'origin', 'listed', 'owner', 'connected_at'])
+                await this.store.set('ot.' + key, '');
+        }
+        this.owner = this.connectedAt = undefined;
+        this.current = null;
+        this.emit('change', null);
+    }
 }
 
 export function authorize(config: Connection, state: string, verifier: string) {

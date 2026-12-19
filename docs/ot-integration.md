@@ -6,15 +6,25 @@ The OT implementation is available on the Optimistic Tanuki `feat/tuner-daemon` 
 
 Tuner Daemon remains one Express service plus its existing Angular client. It owns media, viewer sessions, activity counts, DVR permissions and a local data copy. OT owns registration, consent, social identity and audiences, moderation, history windows, room retention, discovery and sync reconciliation. There is no Tuner-to-Tuner replication or video relay.
 
-## Staging setup
+## Connecting
 
-1. Use an isolated database, a strong administrator password and synthetic media. Leave all TD_OT variables and TD_PUBLIC_ORIGIN unset to run standalone. No viewer sign-in is required in that mode.
-2. Under **Admin → Settings → Optimistic Tanuki**, enter the public HTTPS origin and select listed or unlisted. Preparing a challenge creates a private Ed25519 key in DB_DIR/ot-installation.pem with mode 0600. Keep that file private and out of logs, public mounts and version control. The pending challenge expires in ten minutes or on process restart. Preparation alone leaves access unchanged.
-3. The OT owner portal at /tuner/register receives origin and challenge. OT fetches /api/ot/registration/{challenge} from the verified origin, checks expiry, challenge reuse, public key and signature over the UTF-8 JSON array [issuer, origin, id, listed, expires], and binds the authenticated owner. Use TD_OT_REGISTRATION_ISSUER to select a staging portal. Do not list the server until it confirms protection.
-4. After OT issues an installation ID, set TD_OT_ISSUER, TD_PUBLIC_ORIGIN, TD_OT_SERVER_ID, TD_OT_KEY_FILE and TD_OT_LISTED together. The first two are exact origins without a trailing slash. The key path is inside the container. The listing flag must match OT. A missing signing key disables chat proofs and background sync. Restart to activate. The dashboard reflects local configuration, not successful gateway verification.
-5. Verify registration, sign-in, consent denial, protected media and directory visibility before allowing users. Sign-in grants all consenting OT members live playback, including anyone who receives an unlisted link. Review proxy access logs to ensure OAuth callback query strings are suppressed.
+Pairing is described in [the pairing plan](plans/2026-12-19-ot-pairing.md). Use staging until public HTTPS, cross-site cookies and playback have been verified in your deployment, with a strong administrator password and synthetic media.
 
-A connected data directory contains a .ot-connected marker. Losing configuration stops startup to protect private recordings. For rollback restore the working configuration or restore a pre-connection backup into an isolated data directory. Never point an older unrestricted application at the connected data directory.
+1. Open **Admin → Settings → Optimistic Tanuki** and choose whether to list the server in the members directory (the approver can change this on OT).
+2. **Browser redirect.** When the admin page is served over HTTPS, press **Connect to Optimistic Tanuki**. You approve on OT and return connected.
+3. **Pairing code.** For any server, including LAN-only ones, choose **Use a pairing code instead**. The page shows a code, an **Open on Optimistic Tanuki** link and a key fingerprint. Approve on OT after checking the fingerprint matches. The daemon polls OT server-side, respecting its interval and `slow_down`, and stops when the code expires.
+4. The result is stored in the settings table (`ot.issuer`, `ot.server_id`, `ot.origin`, `ot.listed`, `ot.connected_at`) and goes live with no restart: viewer sign-in, viewer recordings, chat proofs and background sync follow the connection. A LAN-only pairing has no origin. It syncs, but viewer sign-in needs a public HTTPS address.
+5. **Disconnect** asks OT to revoke the installation (a network failure only warns), clears the stored configuration and stops sync.
+
+The installation key is an Ed25519 key in DB_DIR/ot-installation.pem (mode 0600), created on first connect. Keep it private. Each pairing request carries a short-lived proof of possession signed by it, and `GET /api/ot/key` publishes only the public key so OT can verify a listed origin. Use TD_OT_REGISTRATION_ISSUER to select a staging OT.
+
+### Environment override (advanced)
+
+For headless installs set TD_OT_ISSUER, TD_PUBLIC_ORIGIN, TD_OT_SERVER_ID, TD_OT_KEY_FILE and TD_OT_LISTED together. When set they win over any stored configuration, the settings page shows them read-only, and changes need a restart. The first two are exact origins without a trailing slash. A missing signing key disables chat proofs and background sync. The earlier challenge flow (`/tuner/register`, `GET /api/ot/registration/:id`) still works but is deprecated.
+
+Verify pairing, sign-in, consent denial, protected media and directory visibility before allowing users. Sign-in grants all consenting OT members live playback, including anyone who receives an unlisted link. Review proxy access logs to ensure OAuth callback query strings are suppressed.
+
+A connected data directory contains a .ot-connected marker. Losing both the environment and the stored configuration stops startup to protect private recordings. After a disconnect the marker stays, and recordings owned by viewers are hidden from standalone guests (administrators still see them). For rollback restore the working configuration or restore a pre-connection backup into an isolated data directory. Never point an older unrestricted application at the connected data directory.
 
 ## Sign-in and logout
 

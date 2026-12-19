@@ -19,11 +19,19 @@ export function installationSigner(file: string, serverId: string) {
 }
 
 // Only successful media reads count as evidence. A keepalive alone cannot admit a viewer.
-export function mountPlaybackProof(app: Express, db: Client, config: Connection) {
+export function mountPlaybackProof(
+    app: Express,
+    db: Client,
+    config: Connection,
+    keyFile = process.env.TD_OT_KEY_FILE
+) {
     const seen = new Map<string, number>();
-    const signer = process.env.TD_OT_KEY_FILE
-        ? installationSigner(process.env.TD_OT_KEY_FILE, config.serverId)
-        : null;
+    let signer: ReturnType<typeof installationSigner> | null = null;
+    try {
+        if (keyFile) signer = installationSigner(keyFile, config.serverId);
+    } catch {
+        // An unreadable key only disables chat proofs.
+    }
     app.get('/files/streams/:id/:segment', (req, res, next) => {
         if (res.locals.viewer && req.params.segment.endsWith('.ts')) {
             const key = JSON.stringify([res.locals.hash, req.params.id]);
