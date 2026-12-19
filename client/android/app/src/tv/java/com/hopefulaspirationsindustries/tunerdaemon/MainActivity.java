@@ -16,12 +16,14 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
-    private enum Page { LIVE, GUIDE, GROUPS, ACTIONS, RECORDINGS, SERVERS }
+    private enum Page { LIVE, GUIDE, GROUPS, ACTIONS, DVR, PAIRING, SERVERS }
     private final List<String> servers = new ArrayList<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(2);
     private final List<Guide> visible = new ArrayList<>();
-    private final List<String> options = new ArrayList<>(), recordings = new ArrayList<>();
+    private final List<String> options = new ArrayList<>();
+    private List<DvrRows.Line> dvrLines = new ArrayList<>();
+    private int pairRun;
     private final List<Guide.Show> schedule = new ArrayList<>();
     private List<Guide> channels = Collections.emptyList();
     private SharedPreferences prefs;
@@ -47,6 +49,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("tv", MODE_PRIVATE);
         server = prefs.getString("server", "");
+        syncSession();
         favorites = new HashSet<>(prefs.getStringSet("favorites", Collections.emptySet()));
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
@@ -78,7 +81,7 @@ public class MainActivity extends Activity {
                     main.postDelayed(stall, LivePlayback.STALL_MS);
                 if (state == Player.STATE_ENDED && !recorded) recover();
                 if (state == Player.STATE_READY && page == Page.LIVE && playing != null && !recorded && digits.isEmpty())
-                    message(playing.number + "    " + playing.name + "     •     " + playing.listing(true) + "     /     OK  Guide     ←  Server", true);
+                    message(playing.number + "    " + playing.name + "     •     " + playing.listing(true) + "     /     OK  Guide     ←  Server     DVR  Recordings", true);
                 if (state == Player.STATE_ENDED && recorded) tune(playing);
             }
         });
@@ -223,7 +226,9 @@ public class MainActivity extends Activity {
     }
     private void groups() {
         options.clear();
-        Collections.addAll(options, "Server     " + server, "Admin on phone", "All channels", "Favorites", "Recordings");
+        Collections.addAll(options, "Server     " + server, "DVR",
+            signedIn() ? "Signed in  (OK to sign out)" : "Sign in to schedule recordings",
+            "Admin on phone", "All channels", "Favorites");
         Set<String> names = new TreeSet<>();
         for (Guide c : channels) if (!c.group.isEmpty()) names.add(c.group);
         options.addAll(names);
@@ -251,46 +256,217 @@ public class MainActivity extends Activity {
         cursor = Math.max(0, Math.min(count - 1, cursor));
         if (grid) selected = count > 0 ? visible.get(cursor) : null;
         String title = grid ? (group.isEmpty() ? "All channels" : group)
-            : page == Page.SERVERS ? "Select server" : page == Page.GROUPS ? "Menu" : page == Page.ACTIONS ? selected.name : "Recordings";
-        chrome.begin(title, cursor, count, grid);
+            : page == Page.SERVERS ? "Select server" : page == Page.GROUPS ? "Menu" : page == Page.ACTIONS ? selected.name : "DVR";
+        chrome.begin(title, cursor, count, grid, page == Page.DVR);
         int first = Math.max(0, Math.min(cursor - 2, count - 6));
         for (int i = first; i < Math.min(count, first + 6); i++) {
             if (grid) {
                 Guide c = visible.get(i);
                 chrome.channel(i - first, c, favorites.contains(c.id),
                     !recorded && playing != null && c.id.equals(playing.id), i == cursor);
+            } else if (page == Page.DVR && dvrLines.get(i).type == DvrRows.HEADER) {
+                chrome.header(i - first, options.get(i));
             } else {
                 chrome.option(i - first, options.get(i), i == cursor);
             }
         }
     }
 
-    private void openRecordings() {
-        page = Page.RECORDINGS;
-        cursor = 0;
+    private boolean signedIn() { return !Guide.sessionToken.isEmpty(); }
+
+    private void syncSession() {
+        Guide.sessionServer = server;
+        Guide.sessionToken = prefs.getString("viewer:" + server, "");
+    }
+
+    private void setToken(String token) {
+        SharedPreferences.Editor edit = prefs.edit();
+        if (token.isEmpty()) edit.remove("viewer:" + server); else edit.putString("viewer:" + server, token);
+        edit.apply();
+        syncSession();
+    }
+
+    /** The server refused our session. Forget it so the UI shows signed out. */
+    private void sessionRejected(int code) {
+        if (code == 401 && signedIn()) {
+            setToken("");
+            Toast.makeText(this, "Signed out. Sign in again to continue.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showDvr() {
         options.clear();
-        recordings.clear();
-        options.add("Loading…");
+        DateFormat day = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT);
+        for (DvrRows.Line l : dvrLines)
+            options.add(l.item != null ? l.item.title + "     " + DvrRows.detail(l.item, day) : l.text);
+        int first = DvrRows.focusable(dvrLines, 0, 1);
+        cursor = first < 0 ? 0 : first;
         draw();
+    }
+
+    private void openRecordings() {
+        page = Page.DVR;
+        dvrLines = new ArrayList<>();
+        dvrLines.add(DvrRows.Line.note("Loading…"));
+        showDvr();
         String source = server;
         io.execute(() -> {
-            List<String> titles = new ArrayList<>(), urls = new ArrayList<>();
+            List<DvrRows.Line> lines;
+            int rejected = 0;
             try {
                 JSONArray list = new JSONArray(Guide.request(source + "/api/recordings/system"));
+                List<DvrRows.Item> items = new ArrayList<>();
                 for (int i = 0; i < list.length(); i++) {
                     JSONObject r = list.getJSONObject(i);
-                    if (r.isNull("url") || r.optString("url").isEmpty()) continue;
-                    urls.add(r.getString("url"));
-                    titles.add(r.optString("program_title", "Recording"));
+                    items.add(new DvrRows.Item(r.optLong("id"), r.optString("program_title", "Recording"),
+                        r.isNull("channel_name") ? "" : r.optString("channel_name", ""),
+                        r.optString("status", "scheduled"), r.isNull("url") ? "" : r.optString("url", ""),
+                        DvrRows.parseTime(r.optString("start_time", "")), DvrRows.parseTime(r.optString("end_time", "")),
+                        r.optBoolean("owned", false)));
                 }
-            } catch (Exception e) { titles.add("Recordings unavailable"); }
+                lines = DvrRows.group(items, !Guide.sessionToken.isEmpty());
+            } catch (Exception e) {
+                lines = new ArrayList<>();
+                if (e instanceof Guide.HttpError) rejected = ((Guide.HttpError)e).code;
+                lines.add(DvrRows.Line.note(rejected == 401 ? "Sign in required" : "Recordings unavailable"));
+                if (rejected == 401) lines.addAll(DvrRows.group(new ArrayList<>(), false));
+            }
+            List<DvrRows.Line> result = lines;
+            int code = rejected;
             main.post(() -> {
-                if (isDestroyed() || page != Page.RECORDINGS || !source.equals(server)) return;
-                recordings.clear();
-                recordings.addAll(urls);
-                options.clear();
-                options.addAll(titles);
-                draw();
+                if (isDestroyed() || page != Page.DVR || !source.equals(server)) return;
+                sessionRejected(code);
+                dvrLines = result;
+                showDvr();
+            });
+        });
+    }
+
+    private void chooseDvr() {
+        if (cursor >= dvrLines.size()) return;
+        DvrRows.Line line = dvrLines.get(cursor);
+        if (line.type == DvrRows.SIGN_IN) { signIn(); return; }
+        DvrRows.Item item = line.item;
+        if (item == null) return;
+        if (item.playable()) play(item.url, true);
+        else if (item.cancellable()) {
+            boolean active = "recording".equals(item.status);
+            chrome.dialog(new AlertDialog.Builder(this).setNegativeButton("Keep it", null)
+                .setPositiveButton(active ? "Stop recording" : "Cancel recording", (d, w) -> cancelRecording(item)),
+                item.title, active ? "RECORDING NOW" : "SCHEDULED",
+                active ? "Stop this recording? What was captured so far is kept." : "Remove this scheduled recording?", null);
+        } else Toast.makeText(this, item.owned ? "Nothing to do for this recording" : "Not your recording", Toast.LENGTH_SHORT).show();
+    }
+
+    private void cancelRecording(DvrRows.Item item) {
+        String source = server;
+        io.execute(() -> {
+            String error = "";
+            int code = 0;
+            try { Guide.request(source + "/api/viewer/recordings/" + item.id, "DELETE", null); }
+            catch (Exception e) {
+                code = e instanceof Guide.HttpError ? ((Guide.HttpError)e).code : 0;
+                error = code == 404 ? "That recording is no longer available"
+                    : e instanceof Guide.HttpError ? e.getMessage() : "Server unavailable";
+            }
+            String text = error.isEmpty() ? "Recording cancelled" : error;
+            int status = code;
+            main.post(() -> {
+                if (isDestroyed() || !source.equals(server)) return;
+                sessionRejected(status);
+                Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+                if (page == Page.DVR) openRecordings();
+            });
+        });
+    }
+
+    private void signIn() {
+        int run = ++pairRun;
+        message("Starting sign in…", true);
+        String source = server;
+        io.execute(() -> {
+            try {
+                JSONObject start = new JSONObject(Guide.request(source + "/api/viewer/pair/start", "POST", "{}"));
+                String device = start.getString("device_code"), code = start.getString("user_code");
+                String url = start.optString("verify_url", source + "/watch/link");
+                int every = Math.max(2, start.optInt("interval", 5)) * 1000;
+                long until = System.currentTimeMillis() + start.optInt("expires_in", 600) * 1000L;
+                main.post(() -> {
+                    if (isDestroyed() || run != pairRun || !source.equals(server)) return;
+                    page = Page.PAIRING;
+                    chrome.pairing(url, code);
+                    main.postDelayed(() -> pollPairing(run, source, device, every, until), every);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (run != pairRun || isDestroyed()) return;
+                    message(e instanceof Guide.HttpError && ((Guide.HttpError)e).code == 429
+                        ? "Too many sign-ins in progress. Try again shortly." : "Sign in unavailable", true);
+                });
+            }
+        });
+    }
+
+    private void pollPairing(int run, String source, String device, int every, long until) {
+        if (run != pairRun || isDestroyed() || page != Page.PAIRING) return;
+        io.execute(() -> {
+            String status = "pending", token = "";
+            try {
+                JSONObject r = new JSONObject(Guide.request(source + "/api/viewer/pair/poll", "POST",
+                    new JSONObject().put("device_code", device).toString()));
+                status = r.optString("status", "pending");
+                token = r.optString("session_token", "");
+            } catch (Exception ignored) { /* Transient. Keep polling until the code expires. */ }
+            String state = status, value = token;
+            main.post(() -> {
+                if (run != pairRun || isDestroyed() || page != Page.PAIRING || !source.equals(server)) return;
+                if ("approved".equals(state) && !value.isEmpty()) {
+                    setToken(value);
+                    finishPairing("Signed in");
+                } else if ("expired".equals(state) || System.currentTimeMillis() > until) {
+                    finishPairing("Sign in code expired");
+                } else main.postDelayed(() -> pollPairing(run, source, device, every, until), every);
+            });
+        });
+    }
+
+    private void finishPairing(String text) {
+        pairRun++;
+        chrome.hidePairing();
+        groups();
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
+    private void signOut() {
+        String source = server;
+        io.execute(() -> { try { Guide.request(source + "/api/viewer/logout", "POST", "{}"); } catch (Exception ignored) {} });
+        // Drop the token locally right away. The revoke above is best effort.
+        setToken("");
+        Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show();
+        groups();
+    }
+
+    private void record(Guide channel, Guide.Show show) {
+        String source = server;
+        String body;
+        try {
+            body = new JSONObject().put("channel_id", channel.id).put("program_title", show.title)
+                .put("start_time", DvrRows.iso(show.start)).put("end_time", DvrRows.iso(show.stop)).toString();
+        } catch (JSONException e) { return; }
+        io.execute(() -> {
+            String error = "";
+            int code = 0;
+            try { Guide.request(source + "/api/dvr", "POST", body); }
+            catch (Exception e) {
+                code = e instanceof Guide.HttpError ? ((Guide.HttpError)e).code : 0;
+                error = e instanceof Guide.HttpError ? e.getMessage() : "Server unavailable";
+            }
+            String text = error.isEmpty() ? "Scheduled  " + show.title : error;
+            int status = code;
+            main.post(() -> {
+                if (isDestroyed()) return;
+                sessionRejected(status);
+                Toast.makeText(this, text, Toast.LENGTH_LONG).show();
             });
         });
     }
@@ -298,8 +474,11 @@ public class MainActivity extends Activity {
     private void details(Guide.Show show) {
         DateFormat time = DateFormat.getTimeInstance(DateFormat.SHORT);
         String range = time.format(new Date(show.start)) + " – " + time.format(new Date(show.stop));
-        chrome.dialog(new AlertDialog.Builder(this).setPositiveButton("Close", null),
-            show.title, range, show.description, null);
+        Guide channel = selected;
+        boolean in = signedIn();
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setNegativeButton("Close", null)
+            .setPositiveButton(in ? "Record" : "Sign in", (d, w) -> { if (in) record(channel, show); else signIn(); });
+        chrome.dialog(builder, show.title, range, show.description, null);
     }
 
     private void settings() {
@@ -373,9 +552,10 @@ public class MainActivity extends Activity {
             case GUIDE: tune(selected); break;
             case GROUPS:
                 if (cursor == 0) settings();
-                else if (cursor == 1) chrome.admin(server);
-                else if (cursor == 4) openRecordings();
-                else { group = cursor == 2 ? "" : options.get(cursor); guide(playing); }
+                else if (cursor == 1) openRecordings();
+                else if (cursor == 2) { if (signedIn()) signOut(); else signIn(); }
+                else if (cursor == 3) chrome.admin(server);
+                else { group = cursor == 4 ? "" : options.get(cursor); guide(playing); }
                 break;
             case SERVERS:
                 if (server.isEmpty()) {
@@ -393,9 +573,8 @@ public class MainActivity extends Activity {
                     guide(selected);
                 } else details(schedule.get(cursor - 2));
                 break;
-            case RECORDINGS:
-                if (cursor < recordings.size()) play(recordings.get(cursor), true);
-                break;
+            case DVR: chooseDvr(); break;
+            case PAIRING: break;
         }
     }
 
@@ -404,9 +583,10 @@ public class MainActivity extends Activity {
             main.removeCallbacks(tuneNumber);
             digits = "";
             hide.run();
-        } else if (page == Page.SERVERS && server.isEmpty()) super.onBackPressed();
+        } else if (page == Page.PAIRING) finishPairing("Sign in canceled");
+        else if (page == Page.SERVERS && server.isEmpty()) super.onBackPressed();
         else if (page == Page.SERVERS && channels.isEmpty()) live();
-        else if (page == Page.RECORDINGS || page == Page.SERVERS) groups();
+        else if (page == Page.DVR || page == Page.SERVERS) groups();
         else if (page == Page.GROUPS || page == Page.ACTIONS) guide(selected);
         else if (page == Page.GUIDE) live();
         else if (recorded) tune(playing);
@@ -415,6 +595,7 @@ public class MainActivity extends Activity {
 
     @Override public boolean onKeyDown(int key, KeyEvent event) {
         if (key == KeyEvent.KEYCODE_BACK) return super.onKeyDown(key, event);
+        if (page == Page.PAIRING) return true;
         boolean ok = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
         if (ok && event.getRepeatCount() > 0) return true;
         if (key == KeyEvent.KEYCODE_MENU || key == KeyEvent.KEYCODE_SETTINGS) {
@@ -443,6 +624,7 @@ public class MainActivity extends Activity {
             hide.run();
         }
         if (ok) choose();
+        else if (key == KeyEvent.KEYCODE_DVR || key == KeyEvent.KEYCODE_MEDIA_RECORD) openRecordings();
         else if (key == KeyEvent.KEYCODE_GUIDE && !channels.isEmpty()) guide(playing);
         else if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
             if (page == Page.GUIDE || page == Page.LIVE) groups();
@@ -463,7 +645,8 @@ public class MainActivity extends Activity {
             if (page == Page.LIVE) {
                 guide(playing);
                 if (!visible.isEmpty()) tune(visible.get(Math.floorMod(cursor + Integer.signum(delta), visible.size())));
-            } else { cursor += delta; draw(); }
+            } else if (page == Page.DVR) { cursor = DvrRows.move(dvrLines, cursor, delta); draw(); }
+            else { cursor += delta; draw(); }
         }
         return true;
     }

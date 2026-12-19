@@ -3,6 +3,7 @@ import { mountPlaybackProof } from './playback-proof';
 import type { Client } from '@libsql/client';
 import type { Express, Request, RequestHandler } from 'express';
 import { authorize, Connection, digest, exchange, nonce } from './connection';
+import { mountPairing, pairingSchema } from './viewer-pairing';
 import { ViewerActivity } from '../viewer-activity';
 
 export async function initViewerStore(db: Client) {
@@ -10,6 +11,7 @@ export async function initViewerStore(db: Client) {
         [
             ...syncSchema,
             'CREATE TABLE IF NOT EXISTS viewer_sessions (hash TEXT PRIMARY KEY, viewer TEXT NOT NULL, expires INTEGER NOT NULL)',
+            pairingSchema,
             'CREATE TABLE IF NOT EXISTS viewer_preferences (viewer TEXT, kind TEXT, channel TEXT, active INTEGER, edited INTEGER, PRIMARY KEY(viewer,kind,channel))',
             'CREATE TABLE IF NOT EXISTS viewer_recordings (recording INTEGER PRIMARY KEY REFERENCES scheduled_recordings(id) ON DELETE CASCADE, owner TEXT NOT NULL)',
             'CREATE TABLE IF NOT EXISTS viewer_shares (recording INTEGER REFERENCES viewer_recordings(recording) ON DELETE CASCADE, viewer TEXT, PRIMARY KEY(recording,viewer))',
@@ -46,7 +48,7 @@ export function mountViewers(
         sameSite: 'lax' as const,
         path: '/',
     };
-    const pending = new Map<string, { verifier: string; state: string; expires: number; channel: string }>();
+    const pending = new Map<string, { verifier: string; state: string; expires: number; channel: string; next?: string }>();
     const flow = 'td_signin';
     const name = 'td_viewer';
     const handle =
@@ -74,7 +76,8 @@ export function mountViewers(
             state = nonce(),
             verifier = nonce();
         const channel = typeof req.query.channel === 'string' ? req.query.channel.slice(0, 256) : '';
-        pending.set(browser, { state, verifier, channel, expires: Date.now() + 600000 });
+        const next = req.query.next === 'link' ? 'link' : undefined;
+        pending.set(browser, { state, verifier, channel, next, expires: Date.now() + 600000 });
         res.cookie(flow, browser, { ...options, maxAge: 600000 });
         res.redirect(authorize(config, state, verifier));
     });
@@ -129,6 +132,7 @@ export function mountViewers(
                 'write'
             );
             res.cookie(name, session, { ...options, maxAge });
+            if (entry.next === 'link') return res.redirect(303, '/watch/link');
             res.redirect(
                 303,
                 '/watch' + (entry.channel ? '?channel=' + encodeURIComponent(entry.channel) : '')
@@ -137,7 +141,10 @@ export function mountViewers(
     );
     app.use(
         handle(async (req, res, next) => {
-            const token = cookie(req, name);
+            // The header carries a device token. Unlike the cookie it is never sent
+            // ambiently, so the cross-site origin check above does not apply to it.
+            const header = req.headers['x-viewer-session'];
+            const token = (typeof header === 'string' && header) || cookie(req, name);
             if (token) {
                 const hash = sessionHash(token);
                 const session = (
@@ -156,6 +163,7 @@ export function mountViewers(
             next();
         })
     );
+    mountPairing(app, db, config.origin, sessionHash, handle);
     app.get('/api/viewer/session', (_, res) =>
         res.json({
             mode: 'connected',

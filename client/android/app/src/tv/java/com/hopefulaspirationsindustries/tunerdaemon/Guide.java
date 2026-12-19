@@ -62,18 +62,54 @@ final class Guide {
         return channels;
     }
 
+    /** Viewer session for the selected server, sent as X-Viewer-Session to that server only. */
+    static volatile String sessionServer = "", sessionToken = "";
+
+    /** Non-2xx response; message is the server's own error text when it sent one. */
+    static final class HttpError extends IOException {
+        final int code;
+        HttpError(int code, String message) { super(message); this.code = code; }
+    }
+
     static String request(String url) throws Exception {
+        return request(url, "GET", null);
+    }
+
+    static String request(String url, String method, String body) throws Exception {
         HttpURLConnection conn = (HttpURLConnection)new URL(url).openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(15000);
+        conn.setRequestMethod(method);
+        String token = sessionToken;
+        if (!token.isEmpty() && !sessionServer.isEmpty() && url.startsWith(sessionServer + "/")) {
+            conn.setRequestProperty("X-Viewer-Session", token);
+            // Never forward the credential to wherever a redirect points.
+            conn.setInstanceFollowRedirects(false);
+        }
         try {
-            try (Reader reader = new InputStreamReader(conn.getInputStream(), "UTF-8")) {
-                char[] buffer = new char[8192];
-                StringBuilder result = new StringBuilder();
-                int count;
-                while ((count = reader.read(buffer)) != -1) result.append(buffer, 0, count);
-                return result.toString();
+            if (body != null) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream out = conn.getOutputStream()) { out.write(body.getBytes("UTF-8")); }
             }
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String text = "";
+            if (stream != null) {
+                try (Reader reader = new InputStreamReader(stream, "UTF-8")) {
+                    char[] buffer = new char[8192];
+                    StringBuilder result = new StringBuilder();
+                    int count;
+                    while ((count = reader.read(buffer)) != -1) result.append(buffer, 0, count);
+                    text = result.toString();
+                }
+            }
+            if (code >= 400) {
+                String message = "HTTP " + code;
+                try { message = new JSONObject(text).optString("error", message); } catch (Exception ignored) {}
+                throw new HttpError(code, message);
+            }
+            return text;
         } finally { conn.disconnect(); }
     }
 }
