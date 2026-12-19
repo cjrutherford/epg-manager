@@ -10,7 +10,17 @@ function limit(name: string, fallback: number) {
     return value;
 }
 
-export function mountViewerDvr(app: Express, db: Client, start: () => Promise<unknown>) {
+export interface RecordingOps {
+    cancel: (id: number) => Promise<unknown>;
+    stop: (id: number) => Promise<unknown>;
+}
+
+export function mountViewerDvr(
+    app: Express,
+    db: Client,
+    start: () => Promise<unknown>,
+    ops?: RecordingOps
+) {
     const maxJobs = limit('TD_VIEWER_MAX_JOBS', 5);
     const maxMinutes = limit('TD_VIEWER_MAX_MINUTES', 240);
     const maxBytes = limit('TD_VIEWER_MAX_BYTES', 10737418240);
@@ -72,6 +82,29 @@ export function mountViewerDvr(app: Express, db: Client, start: () => Promise<un
             res.sendStatus(204);
         } catch {
             res.sendStatus(503);
+        }
+    });
+
+    app.delete('/api/viewer/recordings/:id', async (req, res) => {
+        const { viewer } = res.locals;
+        if (!viewer) return res.sendStatus(401);
+        const id = Number(req.params.id);
+        if (!Number.isSafeInteger(id)) return res.sendStatus(404);
+        try {
+            const row = (
+                await db.execute({
+                    sql: `SELECT sr.status FROM scheduled_recordings sr JOIN viewer_recordings v ON v.recording=sr.id
+                          WHERE sr.id=? AND v.owner=?`,
+                    args: [id, viewer],
+                })
+            ).rows[0];
+            if (!row) return res.sendStatus(404);
+            if (row.status === 'scheduled') await ops?.cancel(id);
+            else if (row.status === 'recording') await ops?.stop(id);
+            else return res.status(409).json({ error: 'Only scheduled or active recordings can be cancelled' });
+            res.json({ success: true });
+        } catch {
+            res.status(503).json({ error: 'Recording could not be cancelled' });
         }
     });
 

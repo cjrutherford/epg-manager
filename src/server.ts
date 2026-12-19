@@ -108,7 +108,7 @@ const installation = connection(process.env);
 if (installation && isWeakPassword(ADMIN_PASSWORD)) throw new Error('Set a strong ADMIN_PASSWORD before connecting to OT');
 mountRegistration(app, requireAuth, DB_DIR, installation);
 mountViewers(app, db, installation, hasValidSession);
-if (installation) mountViewerDvr(app, db, checkScheduledRecordings);
+if (installation) mountViewerDvr(app, db, checkScheduledRecordings, { cancel: cancelRec, stop: stopRecording });
 
 // Backend runs purely as an API server
 
