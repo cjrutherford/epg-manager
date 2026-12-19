@@ -11,7 +11,7 @@ class PlayTest(unittest.TestCase):
         for flavor, track in [("mobile", "qa"), ("tv", "tv:qa")]:
             api = Mock(side_effect=[{"id": "7"}, {}, {}, self.bundle, {}, {}, {}])
             publish.publish(flavor, "0.10.2", b"test", api)
-            edit = f"net.christopherrutherford.tunerdaemon.{flavor}/edits/7"
+            edit = f"com.hopefulaspirationsindustries.tunerdeamon.{flavor}/edits/7"
             calls = [c.args for c in api.call_args_list]
             self.assertEqual(calls[3], ("POST", edit + "/bundles?uploadType=media", b"test"))
             self.assertEqual(calls[4][:2], ("PUT", edit + "/tracks/" + track))
