@@ -3,6 +3,21 @@
    Layout modes: overlay | side | guide-only
 ═══════════════════════════════════════════════ */
 :host {
+    /* Both Watch layouts and their timeline components inherit this palette. */
+    --accent: var(--color-primary);
+    --muted: var(--text-secondary);
+    --edge: rgba(var(--color-primary-rgb), .17);
+    --tint: rgba(var(--color-secondary-rgb), .09);
+    --watch-brand: linear-gradient(115deg, var(--text-primary), var(--accent));
+    --watch-brand-font: 700 16px var(--font-heading);
+    --watch-chip-font: 600 13px var(--font-body);
+    --watch-chip-radius: 24px;
+    --watch-now: linear-gradient(120deg, var(--tint), transparent);
+    --watch-title: 700 19px/1.25 var(--font-heading);
+    --watch-airing-radius: 9px;
+    --watch-airing-font: 700 13px var(--font-body);
+    color: var(--text-primary);
+    background: var(--bg-gradient);
     display: flex;
     flex-direction: column;
     height: 100dvh;
@@ -197,8 +212,8 @@ video:fullscreen {
     box-sizing: border-box;
     overflow-x: clip;
     overflow-y: visible;
-    background: var(--bg-glass-strong);
-    border-bottom: 1px solid var(--border-subtle);
+    background: transparent;
+    border-bottom: 1px solid var(--edge);
     z-index: 100;
     position: relative;
 }
@@ -212,13 +227,12 @@ video:fullscreen {
 
 .logo {
     display: flex; align-items: center; gap: 10px;
-    font-family: var(--font-heading);
-    font-weight: 700; font-size: var(--font-lg);
+    font: var(--watch-brand-font);
     color: var(--text-primary);
-    letter-spacing: 0.05em; text-transform: uppercase;
+    letter-spacing: 0.04em; text-transform: uppercase;
 }
 .logo span {
-    background: linear-gradient(135deg, var(--text-primary) 0%, var(--color-primary) 100%);
+    background: var(--watch-brand);
     -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
 }
 
@@ -230,7 +244,6 @@ video:fullscreen {
     flex: 1;
     display: flex;
     overflow: hidden;
-    background: #000;
     min-height: 0;
     min-width: 0;
     max-width: 100%;
@@ -270,8 +283,7 @@ video:fullscreen {
     flex-shrink: 0;
     gap: 6px;
     padding: 10px 16px;
-    background: var(--bg-glass);
-    border-top: 1px solid rgba(var(--color-primary-rgb),0.1);
+    border-top: 1px solid var(--edge);
 }
 .layout-side .guide-panel {
     position: relative;
@@ -303,8 +315,7 @@ video:fullscreen {
     flex-direction: column;
     justify-content: flex-start;
     padding: 16px;
-    background: var(--bg-glass-strong);
-    border-left: 1px solid rgba(var(--color-primary-rgb),0.1);
+    border-left: 1px solid var(--edge);
     gap: 10px;
     overflow: hidden;
 }
@@ -395,25 +406,25 @@ video {
 .channel-info-block {
     z-index: 1;
     display: flex; align-items: center; gap: 12px;
-    background: linear-gradient(0deg, var(--bg-glass-strong) 0%, rgba(10,8,6,0.8) 70%, transparent 100%);
+    background: var(--watch-now), var(--bg-glass);
     min-height: 80px;
     z-index: 20;
 }
 .cib-left { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .cib-logo { width: 48px; height: 48px; object-fit: contain; border-radius: 6px; }
 .cib-text { overflow: hidden; }
-.cib-channel-name { font-family: var(--font-heading); font-weight: 700; font-size: 0.95rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cib-channel-name { font: 500 13px var(--font-mono); color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cib-category {
     display: inline-block; margin-top: 4px; font-size: var(--font-xs); padding: 2px 8px; border-radius: 10px;
     background: rgba(var(--color-primary-rgb),0.1); color: var(--color-primary);
     font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
 }
 .cib-center { flex: 1; overflow: hidden; padding: 0 16px; }
-.cib-program-title { font-family: var(--font-heading); font-size: 0.95rem; font-weight: 600; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cib-program-title { font: var(--watch-title); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cib-program-sub { font-size: var(--font-sm); color: var(--text-secondary); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cib-time { font-size: var(--font-xs); color: var(--text-secondary); margin-top: 4px; font-family: var(--font-mono); }
-.cib-progress { height: 2px; background: rgba(var(--color-primary-rgb),0.1); border-radius: 2px; margin-top: 8px; overflow: hidden; }
-.cib-progress-fill { height: 100%; background: linear-gradient(90deg, var(--color-primary), var(--color-primary-light)); border-radius: 2px; transition: width 1s linear; }
+.cib-progress { height: 3px; background: var(--edge); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+.cib-progress-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 1s linear; }
 .cib-right { display: flex; gap: 8px; flex-shrink: 0; align-items: center; }
 
 /* ── Context Menu ────────────────────────────── */
@@ -801,10 +812,10 @@ video {
 .browse-toggle {
     display: flex; gap: 8px; align-items: center; justify-content: center;
     min-width: 44px; height: 44px; padding: 0 14px; border: 0; border-radius: 24px;
-    color: var(--color-primary); background: var(--color-primary-dim); cursor: pointer;
+    color: var(--accent); background: var(--tint); font: var(--watch-chip-font); cursor: pointer;
 }
 .browse-toggle[aria-expanded=true] { color: var(--color-primary-text); background: var(--color-primary); }
-.browsing .channel-info-block { background: var(--bg-glass-strong); }
+
 .web-list { flex: none; max-width: 55vw; }
 @media (orientation: landscape) {
     .content-area.browsing { flex-direction: row; }

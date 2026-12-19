@@ -168,3 +168,29 @@ test('portrait timeline scrolls past 32 channels and fetches later listings with
     await grid.evaluate(el => el.scrollTop = 0);
     await expect(grid.locator('.playing .station-name strong')).toHaveText(tuned);
 });
+
+test('desktop and touch Watch share branding, category controls and live program styling', async ({ page }) => {
+    const styles = async (selector: string, properties: string[]) => {
+        const element = page.locator(selector).first();
+        await expect(element).toBeVisible();
+        return element.evaluate((node, keys) => {
+            const css = getComputedStyle(node);
+            return keys.map(key => css.getPropertyValue(key));
+        }, properties);
+    };
+    const type = ['font-family', 'font-size', 'font-weight'];
+    const chip = [...type, 'background-color', 'color', 'border-radius'];
+    const card = ['background-color', 'border-radius'];
+    await page.goto('/watch');
+    const brand = await styles('app-phone-watch header strong', [...type, 'background-image']);
+    const selected = await styles('.filters .selected', chip);
+    const live = await styles('.airing.live', card);
+    const title = await styles('.airing.live strong', type);
+
+    await page.goto('/watch?layout=desktop');
+    await page.getByTitle('Toggle Guide', { exact: true }).click();
+    expect(await styles('.logo span', [...type, 'background-image'])).toEqual(brand);
+    expect(await styles('.cat-tab.active', chip)).toEqual(selected);
+    expect(await styles('.guide-program.on-air', card)).toEqual(live);
+    expect(await styles('.guide-program.on-air .prog-title', type)).toEqual(title);
+});
