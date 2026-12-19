@@ -261,13 +261,13 @@ npm run version:check v1.4.0  # verify every file agrees, without writing
 
 Cutting a release (fully automatic):
 
-1. Merge to `main` with conventional commits (`feat:`, `fix:`, `BREAKING CHANGE:`). On push to `main`, **Release Please** (`release-please.yml`) opens/updates a `chore: release X.Y.Z` PR that bumps all version files. Merging that PR creates tag `vX.Y.Z`.
+1. Merge to `main` with conventional commits (`feat:`, `fix:`, `BREAKING CHANGE:`). After main CI passes, **Release on merge** commits the version, tags it and dispatches **Release**.
 2. The tag starts the **Release** workflow, which:
    - refuses to continue unless the tag matches every version in the repository
    - runs the unit and end-to-end suites
    - builds and pushes a pinned image to **GHCR** (`ghcr.io/cjrutherford/epg-manager:X.Y.Z`, `X.Y`, `X`, `latest` if stable), and to **Docker Hub** as `docker.io/<namespace>/epg-manager` when `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are configured
-   - builds the `mobile` and `tv` Android installers
-   - publishes a GitHub Release with the installers and pinned `docker-compose.yml` + `.env.example`
+   - builds signed `mobile` and `tv` APKs and Android App Bundles
+   - publishes the APKs and `docker-compose.yml` on GitHub and retains the bundles in the Actions artifact `android-bundles`
    - (Apple packages are built by `apple.yml`; signing is documented in
      [`docs/apple-platforms.md`](docs/apple-platforms.md))
 
@@ -278,10 +278,9 @@ releases to Docker Hub as well, add the repository secrets `DOCKERHUB_USERNAME`
 and `DOCKERHUB_TOKEN` (a Docker Hub access token with read/write permission).
 Without them the release publishes to GHCR only.
 
-Android builds are debug-signed by default, which installs by side-load without
-anyone holding a release keystore. Set `ANDROID_KEYSTORE_BASE64`,
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` to
-produce signed release builds instead.
+Regular CI produces debug APKs. Tagged releases require the four Android signing
+secrets and verify the signing certificate. Google Play internal testing is opt-in
+for each app. See [Google Play setup and release checks](docs/google-play.md).
 
 To build the installers locally:
 

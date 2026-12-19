@@ -1,3 +1,4 @@
+import { serverUrl as resolveServerUrl } from '../services/server-url';
 import { ViewerLibrary, Position } from '../services/viewer-library.service';
 import { OtRoom } from '../services/ot-room.service';
 import { ViewerSession } from '../services/viewer-session.service';
@@ -2156,22 +2157,7 @@ export class WatchComponent implements OnInit, OnDestroy {
     }
 
     getServerUrl(): string {
-        if (!this.isBrowser) return '';
-        let serverUrl = localStorage.getItem('tuner_daemon_server_url');
-        if (!serverUrl) {
-            const origin = window.location.origin || '';
-            if (origin.startsWith('capacitor:') || 
-                origin === 'http://localhost' || 
-                origin === 'https://localhost' || 
-                origin.startsWith('file:')) {
-                serverUrl = 'https://teevee.christopherrutherford.net';
-            } else if (origin.includes(':4200')) {
-                serverUrl = 'http://localhost:3000';
-            } else {
-                serverUrl = origin;
-            }
-        }
-        return serverUrl;
+        return resolveServerUrl();
     }
 
     saveServerUrl(): void {

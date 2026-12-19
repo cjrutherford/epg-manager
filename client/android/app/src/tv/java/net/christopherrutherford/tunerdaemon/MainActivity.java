@@ -17,7 +17,6 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     private enum Page { LIVE, GUIDE, GROUPS, ACTIONS, RECORDINGS, SERVERS }
-    private static final String DEFAULT_SERVER = "https://teevee.christopherrutherford.net";
     private final List<String> servers = new ArrayList<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newFixedThreadPool(2);
@@ -47,7 +46,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("tv", MODE_PRIVATE);
-        server = prefs.getString("server", DEFAULT_SERVER);
+        server = prefs.getString("server", "");
         favorites = new HashSet<>(prefs.getStringSet("favorites", Collections.emptySet()));
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
@@ -83,6 +82,11 @@ public class MainActivity extends Activity {
                 if (state == Player.STATE_ENDED && recorded) tune(playing);
             }
         });
+        if (server.isEmpty()) {
+            settings();
+            addServer();
+            return;
+        }
         message("Loading channels…     ←  Server settings", false);
         refresh.run();
     }
@@ -300,16 +304,15 @@ public class MainActivity extends Activity {
 
     private void settings() {
         Set<String> saved = new LinkedHashSet<>();
-        saved.add(server);
-        saved.add(DEFAULT_SERVER);
+        if (!server.isEmpty()) saved.add(server);
         saved.addAll(new TreeSet<>(prefs.getStringSet("servers", Collections.emptySet())));
         servers.clear();
         servers.addAll(saved);
         options.clear();
-        options.add("✓   " + server + "     ·     Current");
+        if (!server.isEmpty()) options.add("✓   " + server + "     ·     Current");
         options.add("+   Add HTTPS server");
-        options.add("Admin on phone");
-        options.addAll(servers.subList(1, servers.size()));
+        if (!server.isEmpty()) options.add("Admin on phone");
+        options.addAll(servers.subList(server.isEmpty() ? 0 : 1, servers.size()));
         page = Page.SERVERS;
         cursor = 0;
         draw();
@@ -375,7 +378,10 @@ public class MainActivity extends Activity {
                 else { group = cursor == 2 ? "" : options.get(cursor); guide(playing); }
                 break;
             case SERVERS:
-                if (cursor == 1) addServer();
+                if (server.isEmpty()) {
+                    if (cursor == 0) addServer();
+                    else connect(servers.get(cursor - 1));
+                } else if (cursor == 1) addServer();
                 else if (cursor == 2) chrome.admin(server);
                 else connect(servers.get(cursor == 0 ? 0 : cursor - 2));
                 break;
@@ -398,7 +404,8 @@ public class MainActivity extends Activity {
             main.removeCallbacks(tuneNumber);
             digits = "";
             hide.run();
-        } else if (page == Page.SERVERS && channels.isEmpty()) live();
+        } else if (page == Page.SERVERS && server.isEmpty()) super.onBackPressed();
+        else if (page == Page.SERVERS && channels.isEmpty()) live();
         else if (page == Page.RECORDINGS || page == Page.SERVERS) groups();
         else if (page == Page.GROUPS || page == Page.ACTIONS) guide(selected);
         else if (page == Page.GUIDE) live();
@@ -436,7 +443,7 @@ public class MainActivity extends Activity {
             hide.run();
         }
         if (ok) choose();
-        else if (key == KeyEvent.KEYCODE_GUIDE) guide(playing);
+        else if (key == KeyEvent.KEYCODE_GUIDE && !channels.isEmpty()) guide(playing);
         else if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
             if (page == Page.GUIDE || page == Page.LIVE) groups();
             else onBackPressed();

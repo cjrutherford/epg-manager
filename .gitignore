@@ -3,6 +3,8 @@ node_modules/
 
 # Build output
 dist/
+/dist-aab/
+/dist-apk/
 
 # Data directory (contains DB and generated files)
 data/
