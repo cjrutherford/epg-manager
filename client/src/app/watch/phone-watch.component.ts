@@ -39,12 +39,12 @@ export class PhoneWatchComponent {
     collapsed = false;
     grid = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse), (max-width: 768px)').matches;
     ngOnInit() {
-        if (this.watch.phone) this.grid = true;
+        if (this.watch.touchLayout) this.grid = true;
     }
     guidePercent = 42;
 
     resizeGuide(width: number) {
-        if (!this.watch.phone) {
+        if (!this.watch.touchLayout) {
             this.watch.resizeChannelList(width);
             return;
         }
@@ -81,7 +81,7 @@ export class PhoneWatchComponent {
             || this.searching || w.localVideo || w.isCasting || !!w.error;
     }
     ngDoCheck() {
-        const channels = this.watch.phone ? this.watch.filteredChannels : this.watch.liveChannels;
+        const channels = this.watch.touchLayout ? this.watch.filteredChannels : this.watch.liveChannels;
         if (this.previousChannels !== channels) {
             this.previousChannels = channels;
             this.names.clear();
@@ -99,6 +99,7 @@ export class PhoneWatchComponent {
     @HostListener('window:resize')
     @HostListener('window:pipexited')
     position() {
+        if (!this.watch.phone) return;
         cancelAnimationFrame(this.frame);
         this.frame = requestAnimationFrame(() => {
             if (this.watch.nativePip || !this.screen) return;
@@ -183,6 +184,8 @@ export class PhoneWatchComponent {
         return this.names.get(c.id)!;
     }
     control(action: 'pause' | 'resume' | 'fullscreen') {
-        void mobilePlayer.control({action});
+        if (this.watch.phone) void mobilePlayer.control({action});
+        else if (action === 'fullscreen') this.watch.toggleFullscreen();
+        else this.watch.togglePlayback();
     }
 }

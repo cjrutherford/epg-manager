@@ -45,7 +45,7 @@ export interface Channel {
 @Component({
     selector: 'app-watch',
     providers: [OtRoom, ViewerLibrary],
-    host: { '[class.phone]': 'phone', '[class.native-pip]': 'nativePip' },
+    host: { '[class.phone]': 'touchLayout', '[class.native-pip]': 'nativePip' },
     standalone: true,
     imports: [GuideResizeDirective, PhoneWatchComponent, CommonModule, FormsModule, RouterLink, LucideAngularModule, ModalComponent, ImageFallbackDirective, ThemeMenuComponent, StatusBadgeComponent, LanguageMenuComponent],
     schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -150,6 +150,9 @@ export class WatchComponent implements OnInit, OnDestroy {
     isDocumentHidden = false;
     nativePip = false;
     readonly phone = Capacitor.getPlatform() === 'android' && Capacitor.isPluginAvailable('MiniPlayer');
+    // Keep the shell stable through rotation so the playing video stays mounted.
+    // Only the Android MiniPlayer owns native playback.
+    touchLayout = this.phone;
     paused = false;
     playingRecording = '';
     localVideo = false;
@@ -374,6 +377,9 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         const urlParams = new URLSearchParams(window.location.search);
         this.isPopoutMode = !this.phone && urlParams.get('popout') === 'true';
+        this.touchLayout = this.phone || (!this.isPopoutMode && urlParams.get('layout') !== 'desktop' &&
+            (window.matchMedia('(pointer: coarse)').matches ||
+             (navigator.maxTouchPoints > 0 && window.matchMedia('(hover: none)').matches)));
 
         // Idle detection: hide UI controls after inactivity
         this.boundOnUserActivity = this.onUserActivity.bind(this);
@@ -393,7 +399,7 @@ export class WatchComponent implements OnInit, OnDestroy {
 
         // Dynamic import of browser-only SpatialNavigation
         // @ts-ignore
-        if (!this.phone) import('spatial-navigation-js').then((mod: any) => {
+        if (!this.touchLayout) import('spatial-navigation-js').then((mod: any) => {
             const SpatialNavigation = mod.default || mod;
             SpatialNavigation.init();
             SpatialNavigation.add({
@@ -948,7 +954,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.filteredChannels = [...favs, ...others];
         this.cachedFavChannels = favs;
         this.cachedOtherChannels = others;
-        if (this.phone) return;
+        if (this.touchLayout) return;
         this.updateVirtualScroll();
 
         // Pre-compute program positions and fill unguided gaps
@@ -1354,7 +1360,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         const play = () => {
             if (!paused && !signal.aborted) video.play().catch(err => {
                 if (err.name === 'NotAllowedError' && !signal.aborted) {
-                    paused = true;
+                    paused = this.paused = true;
                     this.clearStreamStartWatchdog();
                     this.loading = this.reconnecting = false;
                     this.cdr.markForCheck();

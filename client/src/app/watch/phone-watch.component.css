@@ -30,7 +30,7 @@ input { min-width: 0; flex: 1; margin-inline: 12px; color: inherit; background: 
 .browse .deck { display: none; }
 .screen {
     width: 100%; aspect-ratio: 16/9; max-height: 31dvh; background: black; color: #fff;
-    display: grid; align-content: center; justify-items: center; overflow: hidden;
+    display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; justify-items: center; overflow: hidden;
 }
 .screen button { color: var(--accent); }
 .transport { height: 50px; padding: 0 10px; gap: 2px; border-bottom: 1px solid var(--edge); background: var(--bg-glass); }
@@ -121,7 +121,7 @@ article h3, article p { margin: 4px 0; }
     .now { display: none; }
 }
 
-/* The web player sits beside this list. Only Android mounts the native deck. */
+/* Desktop keeps its player beside the shared channel browser. */
 :host(.web-list) .watch-body .browser { flex: 1; }
 :host(.web-list) nav { padding: 6px; gap: 4px; }
 :host(.web-list) nav button { flex-direction: row; height: 44px; font-size: 14px; border-radius: 24px; }

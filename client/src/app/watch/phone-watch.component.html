@@ -1,7 +1,7 @@
 @let w = watch;
 @let channel = w.currentChannel;
 @let show = w.activeProgram;
-@if (w.phone) {
+@if (w.touchLayout) {
 <header>
   @if (searching) {
     <lucide-icon name="search"/>
@@ -17,8 +17,8 @@
   }
 </header>
 }
-<div class="watch-body" [attr.role]="w.phone ? 'main' : 'complementary'" [class.guide-hidden]="guideHidden" [style.--guide-size]="guidePercent + '%'" [class.browse]="searching || tab === 'more'">
-  @if (w.phone) {
+<div class="watch-body" [attr.role]="w.touchLayout ? 'main' : 'complementary'" [class.guide-hidden]="guideHidden" [style.--guide-size]="guidePercent + '%'" [class.browse]="searching || tab === 'more'">
+  @if (w.touchLayout) {
   <section class="deck" [class.collapsed]="collapsed">
     <div class="screen" #screen>
       <ng-content/>
@@ -71,6 +71,9 @@
         @if (w.themePickerOpen) { <app-theme-menu (selected)="w.themePickerOpen=false" (closed)="w.themePickerOpen=false"/> }
         <div><lucide-icon name="globe"/>Language <app-language-menu/></div>
         <button (click)="w.openWatchScheduleModal()"><lucide-icon name="calendar-days"/>Schedule recording</button>
+        @if (!w.phone) {
+          <a href="/watch?layout=desktop"><lucide-icon name="monitor"/>Desktop guide</a>
+        }
         <a routerLink="/admin"><lucide-icon name="settings"/>Admin dashboard</a>
       </div>
     } @else if (schedule && channel) {
@@ -82,7 +85,7 @@
         <button (click)="w.openWatchScheduleModal()"><lucide-icon name="calendar-days"/>Schedule recording</button>
       </div>
     } @else {
-      @if (!w.phone) {
+      @if (!w.touchLayout) {
         <nav aria-label="Channel list">
           <button [class.active]="tab==='live'" [attr.aria-pressed]="tab==='live'" (click)="setTab('live')"><lucide-icon name="radio"/>Live TV</button>
           <button [class.active]="tab==='favorites'" [attr.aria-pressed]="tab==='favorites'" (click)="setTab('favorites')"><lucide-icon name="heart"/>Favorites</button>
@@ -92,7 +95,7 @@
       @if (tab === 'social') {
         <app-social [channel]="channel" [program]="show" [watch]="w"/>
       } @else {
-      @if (!w.phone) {
+      @if (!w.touchLayout) {
         <div class="lookup">
           <lucide-icon name="search"/>
           <input type="search" #term aria-label="Search channels and shows" placeholder="Channel, number or show"
@@ -146,7 +149,7 @@
     @if (w.chat.expanded) { <app-channel-chat/> }
   </section>
 </div>
-@if (w.phone) {
+@if (w.touchLayout) {
 <nav aria-label="Watch">
   <button [class.active]="tab==='live'" (click)="setTab('live')"><lucide-icon name="radio"/>Live TV</button>
   <button [class.active]="tab==='favorites'" (click)="setTab('favorites')"><lucide-icon name="heart"/>Favorites</button>

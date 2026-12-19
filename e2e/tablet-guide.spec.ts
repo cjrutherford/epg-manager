@@ -17,8 +17,41 @@ async function dragLeft(handle: Locator, distance: number) {
     await client.detach();
 }
 
-test('tablet web guide opens by tap and resizes the video alongside it', async ({ page }) => {
+test('touch browsers share the mobile guide and keep the browser video through rotation', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/watch');
+    const timeline = page.getByRole('region', { name: 'Live TV timeline' });
+    const video = page.locator('.deck video');
+    await expect(timeline.locator('.playing')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Watch' })).toBeVisible();
+    await expect(video).toHaveCount(1);
+    const element = await video.elementHandle();
+    const muted = await video.evaluate(el => (el as HTMLVideoElement).muted);
+    await page.getByRole('button', { name: /^(Unmute|Mute)$/ }).tap();
+    await expect(video).toHaveJSProperty('muted', !muted);
+    await page.getByRole('button', { name: /^(Unmute|Mute)$/ }).tap();
+    await expect(video).toHaveJSProperty('muted', muted);
+    await expect(page.locator('.deck video')).toBeInViewport();
+    await page.getByRole('button', { name: 'Hide video' }).tap();
+    await expect(page.locator('.deck')).toBeHidden();
+    await page.getByRole('button', { name: 'Show video' }).tap();
+    await page.setViewportSize({ width: 1024, height: 640 });
+    const screen = page.locator('.deck .screen');
+    const width = (await screen.boundingBox())!.width;
+    await dragLeft(page.locator('.splitter'), 85);
+    await expect.poll(async () => (await screen.boundingBox())!.width).toBeLessThan(width - 70);
+    await page.getByRole('button', { name: 'Hide guide' }).tap();
+    await expect(timeline).toBeHidden();
+    await page.getByRole('button', { name: 'Show guide' }).tap();
+    await expect(timeline).toBeVisible();
+    expect(await video.evaluate((el, original) => el === original, element)).toBe(true);
+    await page.getByRole('button', { name: 'Settings', exact: true }).tap();
+    await page.getByRole('link', { name: 'Desktop guide' }).tap();
+    await expect(page.getByTitle('Toggle Guide', { exact: true })).toBeVisible();
+});
+
+test('desktop guide on a touch tablet opens by tap and resizes the video alongside it', async ({ page }) => {
+    await page.goto('/watch?layout=desktop');
     const toggle = page.getByTitle('Toggle Guide', { exact: true });
     await toggle.tap();
     await page.getByTitle('Change Guide Layout').tap();
@@ -76,7 +109,7 @@ test('Android tablet guide shows listings and sends resized video bounds to Mini
 });
 
 test('the web player shares mobile listings, search and favorites across screen sizes', async ({ page }) => {
-    await page.goto('/watch');
+    await page.goto('/watch?layout=desktop');
     const list = page.locator('.web-list');
     await list.getByRole('button', { name: 'Quick list' }).tap();
     await expect(list.locator('.tune span small').first()).toContainText(':');
