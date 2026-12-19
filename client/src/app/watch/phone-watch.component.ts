@@ -10,6 +10,7 @@ import { LanguageMenuComponent } from '../shared/language-menu.component';
 import { ThemeMenuComponent } from '../shared/theme-menu.component';
 import type { WatchComponent, Channel } from './watch.component';
 import { mobilePlayer } from './mobile-player';
+import { LongPress } from './long-press';
 
 @Component({
     selector: 'app-phone-watch',
@@ -50,6 +51,56 @@ export class PhoneWatchComponent {
         }
         const available = this.screen.nativeElement.closest('.watch-body')!.clientWidth;
         this.guidePercent = Math.max(0, Math.min(60, 100 * width / available));
+    }
+
+    /** Channel whose record action sheet is open. */
+    sheet: Channel | null = null;
+    private pressed: Channel | null = null;
+    private press = new LongPress(() => {
+        if (this.pressed) this.openSheet(this.pressed);
+        this.cd.markForCheck();
+    });
+
+    pressStart(c: Channel, e: PointerEvent) {
+        this.pressed = c;
+        this.press.start(e.clientX, e.clientY);
+    }
+    pressMove(e: PointerEvent) { this.press.move(e.clientX, e.clientY); }
+    pressEnd() { this.press.cancel(); }
+    /** Tap handler for a channel row: ignored when it follows a long press. */
+    tapTune(c: Channel) {
+        if (this.press.consumeClick()) return;
+        this.tune(c);
+    }
+    menu(c: Channel, e: Event) {
+        e.preventDefault();
+        this.press.cancel();
+        this.openSheet(c);
+    }
+    openSheet(c: Channel) {
+        this.sheet = c;
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.sheet button')?.focus());
+    }
+    closeSheet() { this.sheet = null; }
+
+    private nowMs() { return this.watch.currentTimeMs || Date.now(); }
+    private stopMs(p: any) { return this.watch.parseEpgTime(p?.stop)?.getTime() ?? NaN; }
+    private startMs(p: any) { return this.watch.parseEpgTime(p?.start)?.getTime() ?? NaN; }
+    /** Programme that has not ended yet. */
+    recordable(p: any) { return !(this.stopMs(p) <= this.nowMs()); }
+    nextProgram(c: Channel) {
+        const now = this.nowMs();
+        return (c.programs || []).filter(p => this.startMs(p) > now).sort((a, b) => this.startMs(a) - this.startMs(b))[0] || null;
+    }
+    /** True when an existing recording overlaps this airing on the channel. */
+    scheduled(c: Channel, p: any) {
+        const s = this.startMs(p), e = this.stopMs(p);
+        return (this.watch.recordingsByChannel.get(String(c.id)) || []).some(r =>
+            Date.parse(r.start_time) < e && Date.parse(r.end_time) > s);
+    }
+    record(c: Channel, p?: any) {
+        this.sheet = null;
+        void this.watch.openWatchScheduleModal(c, p || undefined);
     }
 
     toggleSchedule() {
@@ -119,6 +170,7 @@ export class PhoneWatchComponent {
         else if (w.serverSettingsOpen) w.serverSettingsOpen = false;
         else if (w.dvrOpen) w.dvrOpen = false;
         else if (w.themePickerOpen) w.themePickerOpen = false;
+        else if (this.sheet) this.closeSheet();
         else if (this.searching) this.closeSearch();
         else if (this.schedule) this.schedule = false;
         else if (this.tab !== 'live' || this.category) this.setTab('live');
