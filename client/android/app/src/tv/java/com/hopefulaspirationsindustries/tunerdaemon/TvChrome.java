@@ -23,12 +23,16 @@ final class TvChrome {
     private final TextView section, index, status, empty, settings;
     private final Row[] rows = new Row[6];
     private boolean grid;
+    private int mode = -1;
+    private final FrameLayout root;
+    private LinearLayout pairing;
     private final String server;
     private final com.squareup.picasso.Picasso images;
     private final java.text.DateFormat format = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT);
 
     TvChrome(Activity activity, FrameLayout root, String server) {
         this.server = server;
+        this.root = root;
         images = new com.squareup.picasso.Picasso.Builder(activity)
             .memoryCache(new com.squareup.picasso.LruCache(2 * 1024 * 1024)).build();
         screen = activity;
@@ -168,24 +172,30 @@ final class TvChrome {
         footer.addView(label);
     }
 
-    void begin(String title, int position, int count, boolean guide) {
+    void begin(String title, int position, int count, boolean guide) { begin(title, position, count, guide, false); }
+
+    void begin(String title, int position, int count, boolean guide, boolean dvr) {
         section.setText(title);
         index.setText((count == 0 ? 0 : position + 1) + " / " + count);
         empty.setVisibility(count == 0 ? View.VISIBLE : View.GONE);
         columns.setVisibility(guide ? View.VISIBLE : View.GONE);
-        if (grid != guide || footer.getChildCount() == 0) {
+        int next = guide ? 1 : dvr ? 2 : 0;
+        if (mode != next || footer.getChildCount() == 0) {
+            mode = next;
             footer.removeAllViews();
             settings.setVisibility(guide ? View.VISIBLE : View.GONE);
             if (guide) hint("←", "Menu & server");
             hint("↑ ↓", "Move");
-            hint("OK", guide ? "Watch" : "Select");
+            hint("OK", guide ? "Watch" : dvr ? "Play / Cancel" : "Select");
             if (guide) hint("→", "Options");
+            if (guide) hint("DVR", "Recordings");
             hint("Back", guide ? "Live TV" : "Return");
             footer.addView(index);
         }
         grid = guide;
         for (int i = 0; i < rows.length; i++)
             rows[i].line.setVisibility(i < count ? View.VISIBLE : View.GONE);
+        hidePairing();
         panel.setVisibility(View.VISIBLE);
     }
 
@@ -210,6 +220,17 @@ final class TvChrome {
         long time = System.currentTimeMillis();
         row.now.show(c.listingAt(true, time), true, time);
         row.next.show(c.listingAt(false, time), false, time);
+    }
+
+    /** Non-focusable caption row used for DVR sections. */
+    void header(int i, String value) {
+        Row row = rows[i];
+        row.bind(false, false);
+        row.line.setBackground(null);
+        row.title.setText(value.toUpperCase(java.util.Locale.ROOT));
+        row.title.setTextSize(13);
+        row.title.setTextColor(LIGHT);
+        row.title.setTypeface(mono);
     }
 
     void option(int i, String value, boolean focused) {
@@ -292,6 +313,7 @@ final class TvChrome {
             logo.setVisibility(visibility);
             now.box.setVisibility(visibility);
             next.box.setVisibility(visibility);
+            title.setTypeface(heading);
             title.setTextSize(guide ? 15 : 18);
             title.setTextColor(focused ? LIGHT : WHITE);
         }
@@ -332,7 +354,36 @@ final class TvChrome {
         banner.setVisibility(View.VISIBLE);
     }
     void hideMessage() { banner.setVisibility(View.GONE); }
-    void live() { panel.setVisibility(View.GONE); }
+    void live() { panel.setVisibility(View.GONE); hidePairing(); }
+
+    /** Full-screen device sign-in panel: where to go and the code to type there. */
+    void pairing(String url, String code) {
+        hidePairing();
+        panel.setVisibility(View.GONE);
+        banner.setVisibility(View.GONE);
+        pairing = new LinearLayout(screen);
+        pairing.setOrientation(LinearLayout.VERTICAL);
+        pairing.setGravity(Gravity.CENTER);
+        pairing.setBackground(surface());
+        pairing.setClickable(true);
+        pairing.addView(caption("TUNER DAEMON    /    SIGN IN"), -2, dp(34));
+        pairing.addView(text("On your phone or computer, open", 22, WHITE, heading), -2, dp(48));
+        TextView link = text(url, 28, LIGHT, mono);
+        link.setSingleLine(false);
+        link.setGravity(Gravity.CENTER);
+        pairing.addView(link, -2, dp(56));
+        pairing.addView(text("and enter this code", 22, WHITE, heading), -2, dp(48));
+        TextView big = text(code, 72, AMBER, mono);
+        big.setLetterSpacing(.12f);
+        big.setGravity(Gravity.CENTER);
+        pairing.addView(big, -2, dp(120));
+        pairing.addView(text("Waiting for approval…     Back  Cancel", 16, MUTED, body), -2, dp(48));
+        root.addView(pairing, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    void hidePairing() {
+        if (pairing != null) { root.removeView(pairing); pairing = null; }
+    }
 
     void dialog(AlertDialog.Builder builder, String title, String subtitle, String description, EditText field) {
         LinearLayout content = new LinearLayout(screen);
