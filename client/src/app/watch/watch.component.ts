@@ -1,3 +1,4 @@
+import { viewerToken } from '../services/native-viewer';
 import { serverUrl as resolveServerUrl } from '../services/server-url';
 import { ViewerLibrary, Position } from '../services/viewer-library.service';
 import { OtRoom } from '../services/ot-room.service';
@@ -191,7 +192,7 @@ export class WatchComponent implements OnInit, OnDestroy {
         this.error = '';
         clearInterval(this.keepAliveInterval);
         if (live) this.startKeepAlive(url);
-        void mobilePlayer.play({url: this.resolveUrl(url), live, muted: this.muted})
+        void mobilePlayer.play({url: this.resolveUrl(url), live, muted: this.muted, session: viewerToken(), origin: this.getServerUrl()})
             .catch(() => { this.onFailed(); this.cdr.markForCheck(); });
     }
 

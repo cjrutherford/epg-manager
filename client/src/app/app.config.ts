@@ -1,3 +1,4 @@
+import { viewerToken } from './services/native-viewer';
 import { serverUrl as resolveServerUrl } from './services/server-url';
 import { ApplicationConfig, importProvidersFrom } from '@angular/core';
 import { provideRouter } from '@angular/router';
@@ -12,7 +13,9 @@ const serverUrlInterceptor: HttpInterceptorFn = (req, next) => {
     const serverUrl = resolveServerUrl();
     if (serverUrl && req.url.startsWith('/api/')) {
       const base = serverUrl.replace(/\/+$/, '');
+      const token = viewerToken(serverUrl);
       const clone = req.clone({
+        ...(token ? { setHeaders: { 'X-Viewer-Session': token } } : {}),
         url: `${base}${req.url}`
       });
       return next(clone);
