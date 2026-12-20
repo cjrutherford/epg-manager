@@ -100,9 +100,10 @@ describe('access gate', () => {
     test('public: anonymous stream starts are rate limited per IP, segments are not', async () => {
         const h = await harness({ TD_OT_ACCESS: 'public' });
         try {
-            expect(await status(h.call('/files/streams/x/index.m3u8'))).toBe(200);
+            for (let i = 0; i < 50; i++) expect(await status(h.call('/files/streams/x/index.m3u8'))).toBe(200);
             expect(await status(h.call('/api/channel/x/stream'))).toBe(200);
-            const limited = await h.call('/files/streams/x/index.m3u8');
+            expect(await status(h.call('/api/channel/x/stream'))).toBe(200);
+            const limited = await h.call('/api/channel/x/stream');
             expect(limited.status).toBe(429);
             expect(limited.headers.get('retry-after')).toBeTruthy();
             expect(await status(h.call('/files/streams/x/seg.ts'))).toBe(200);

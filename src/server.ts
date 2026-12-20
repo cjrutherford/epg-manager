@@ -17,7 +17,7 @@ import { initDb, db, DB_DIR, getSetting, setSetting } from './db';
 import axios from 'axios';
 import { parse } from 'iptv-playlist-parser';
 // Playlist service removed
-import { getEpgFiles, processEpg, matchChannelsToIptvOrg, generatePlaylistAndEpg, cleanupEpgData, invalidateIptvOrgCache } from './services/epg';
+import { getEpgFiles, processEpg, matchChannelsToIptvOrg, generatePlaylistAndEpg, buildLocalPlaylist, cleanupEpgData, invalidateIptvOrgCache } from './services/epg';
 import { updateIptvOrgData } from './services/iptv-org';
 import { getAutoDisabledChannels, reEnableChannels, cancelAllGrabProcesses } from './services/grabber';
 import { updateIptvOrgPlaylists } from './services/iptv-org-playlists';
@@ -201,6 +201,12 @@ const servePlaylistM3u = async (req: express.Request, res: express.Response) => 
     if (fs.existsSync(m3uPath)) {
         setOpenCorsHeaders(req, res);
         res.header('Content-Type', 'audio/x-mpegurl; charset=utf-8');
+        // The file carries upstream provider URLs (possibly with credentials). Anyone
+        // other than the admin on a connected server gets local stream URLs instead.
+        if (ot.viewer() && !hasValidSession(req)) {
+            res.header('Cache-Control', 'no-store');
+            return res.send(await buildLocalPlaylist(`${req.protocol}://${req.get('host')}`));
+        }
         res.sendFile(m3uPath);
     } else {
         res.status(404).send("Not generated yet");

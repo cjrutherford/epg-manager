@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { Readable } from 'node:stream';
 import axios from 'axios';
-import { processEpg, generatePlaylistAndEpg, cleanupEpgData } from '../epg';
+import { processEpg, generatePlaylistAndEpg, buildLocalPlaylist, cleanupEpgData } from '../epg';
 
 jest.mock('axios', () => jest.fn());
 jest.mock('../iptv-org', () => ({ updateIptvOrgData: jest.fn() }));
@@ -49,6 +49,12 @@ it('imports local and compressed listings, matches channels and exports a consis
     expect(playlist).toContain('tvg-chno="1"');
     expect(playlist).toContain('https://example.org/c');
     expect(playlist).not.toMatch(/Disabled|Unlisted/);
+    // Public/viewer copy: same channels, but only this server's stream endpoint.
+    const publicList = await buildLocalPlaylist('https://tv.example');
+    expect(publicList.match(/#EXTINF/g)).toHaveLength(3);
+    expect(publicList).toContain('https://tv.example/api/channel/a/stream\n');
+    expect(publicList).toContain('tvg-chno="1"');
+    expect(publicList).not.toContain('example.org');
     const xml = readFileSync(join(DB_DIR, 'epg.xml'), 'utf8');
     expect(gunzipSync(readFileSync(join(DB_DIR, 'epg.xml.gz'))).toString()).toBe(xml);
     expect(xml.match(/<channel id="news"/g)).toHaveLength(1);

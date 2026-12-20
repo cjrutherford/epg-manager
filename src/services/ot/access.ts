@@ -29,7 +29,8 @@ const PUBLIC_READ = [
     /^\/(files\/)?(playlist|channels)\.m3u\/?$/,
     /^\/(files\/)?(epg|guide)\.xml(\.gz)?\/?$/,
 ];
-const STREAM_START = [/^\/api\/channel\/[^/]+\/stream\/?$/, /^\/files\/streams\/[^/]+\/index\.m3u8$/];
+// Only the entry point counts: players re-fetch index.m3u8 every few seconds while watching.
+const STREAM_START = [/^\/api\/channel\/[^/]+\/stream\/?$/];
 
 export const publicRoute = (req: Pick<Request, 'method' | 'path'>) =>
     ['GET', 'HEAD'].includes(req.method) && PUBLIC_READ.some((re) => re.test(req.path));
