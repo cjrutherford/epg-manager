@@ -834,6 +834,29 @@ export async function cleanupEpgData(): Promise<{ expiredRemoved: number, orphan
  * Generate playlist.m3u and epg.xml from current database state
  * Called after custom grabbing is complete
  */
+/**
+ * Playlist for requesters who must not see provider URLs (they can carry
+ * credentials or tokens): every entry points back at this server's own
+ * /api/channel/:id/stream, which starts the transcode and redirects to HLS.
+ */
+export async function buildLocalPlaylist(origin: string): Promise<string> {
+    const rows = (await db.execute(`
+        SELECT DISTINCT c.*, COALESCE(mo.epg_id, c.matched_epg_id) as effective_epg_id
+        FROM channels c
+        LEFT JOIN manual_overrides mo ON c.id = mo.channel_id
+        WHERE c.enabled = 1
+        ORDER BY c.channel_number, c.id
+    `)).rows.filter(c => c.effective_epg_id);
+    let m3u = "#EXTM3U\n";
+    for (const r of rows) {
+        const logo = r.tvg_logo ? getText(String(r.tvg_logo)) : '';
+        const group = r.group_title ? getText(String(r.group_title)) : '';
+        const chNum = r.channel_number ? ` tvg-chno="${r.channel_number}"` : '';
+        m3u += `#EXTINF:-1 tvg-id="${String(r.effective_epg_id)}"${chNum} tvg-logo="${logo}" group-title="${group}",${getText(String(r.name))}\n${origin}/api/channel/${encodeURIComponent(String(r.id))}/stream\n`;
+    }
+    return m3u;
+}
+
 export async function generatePlaylistAndEpg(): Promise<{ playlistCount: number, epgChannels: number, epgPrograms: number }> {
     emitLog("Generating final playlist and EPG files...", "info");
 

@@ -64,6 +64,11 @@ export class StreamManager {
         return dir;
     }
 
+    /** True while an encoder is running for this channel. */
+    static isActive(id: string): boolean {
+        return activeStreams.has(id);
+    }
+
     static keepAlive(id: string) {
         const stream = activeStreams.get(id);
         if (stream) {

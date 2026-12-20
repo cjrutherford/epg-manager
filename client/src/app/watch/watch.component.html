@@ -165,6 +165,8 @@
         </button>
         @if (viewer.active) {
           <button class="icon-btn" title="Sign out of this server" (click)="viewer.signOut()"><lucide-icon name="log-out"/></button>
+        } @else if (viewer.optionalSignIn) {
+          <a class="icon-btn" title="Sign in for recordings and social features" href="/sign-in" data-testid="sign-in-entry"><lucide-icon name="log-in"/></a>
         }
         <!-- Theme Picker -->
         <div class="theme-picker-container">

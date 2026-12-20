@@ -1,6 +1,5 @@
-import { hostname } from 'node:os';
 import type { Express, RequestHandler } from 'express';
-import { canonicalOrigin, clientId, digest, nonce, OtConnection, validServerId } from './connection';
+import { canonicalOrigin, clientId, digest, nonce, originLabel, OtConnection, validName, validServerId } from './connection';
 import { fingerprint, loadKey, loadOrCreateKey, pairProof, publicKeyOf } from './installation-key';
 import { installationSigner } from './playback-proof';
 
@@ -18,6 +17,8 @@ export interface PairOptions {
     now?: () => number;
     // Returns a reason when the admin password is too weak to protect a connected server.
     weakPassword?: () => boolean;
+    // Called after a successful pairing, e.g. to report access level and name to OT.
+    onPaired?: () => Promise<unknown> | void;
 }
 
 interface Attempt {
@@ -86,7 +87,10 @@ export function mountOtPairing(app: Express, admin: RequestHandler, options: Pai
         )
             throw new Error('invalid_response');
         const owner = typeof found.owner?.handle === 'string' ? found.owner.handle.slice(0, 128) : undefined;
-        return { issuer: expect.issuer, origin: expect.origin, serverId: found.server_id as string, listed: found.listed as boolean, owner };
+        // The account id, when OT sends one, identifies the owner for private servers. A handle is only a display name.
+        const rawId = found.owner?.id ?? found.owner?.sub ?? found.owner?.account_id;
+        const ownerId = typeof rawId === 'string' && rawId && rawId.length <= 256 ? rawId : undefined;
+        return { issuer: expect.issuer, origin: expect.origin, serverId: found.server_id as string, listed: found.listed as boolean, owner, ownerId };
     }
 
     function startFields(
@@ -108,14 +112,13 @@ export function mountOtPairing(app: Express, admin: RequestHandler, options: Pai
 
     function readInput(body: any, requireOrigin: boolean) {
         const listed = body?.listed === true;
-        const name =
-            (typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : hostname()).slice(0, 64) ||
-            'Tuner Daemon';
         let origin = '';
         if (typeof body?.origin === 'string' && body.origin) {
             origin = canonicalOrigin(body.origin);
             if (!origin.startsWith('https:')) throw new Error('origin');
         } else if (requireOrigin) throw new Error('origin');
+        // Never the container hostname: the admin's name, else the origin's first label.
+        const name = validName(body?.name) || ot.storedName() || originLabel(origin) || 'Tuner Daemon';
         return { listed, name, origin };
     }
 
@@ -152,6 +155,7 @@ export function mountOtPairing(app: Express, admin: RequestHandler, options: Pai
             origin: current?.origin,
             listed: current?.listed,
             owner: ot.owner,
+            name: ot.name(),
             connectedAt: ot.connectedAt,
             fingerprint: key ? fingerprint(publicKeyOf(key)) : undefined,
         });
@@ -247,6 +251,7 @@ export function mountOtPairing(app: Express, admin: RequestHandler, options: Pai
             );
             if (!response.ok) return fail('exchange_failed');
             await ot.set(result(response.data, { issuer: entry.issuer, origin: entry.origin }));
+            void Promise.resolve(options.onPaired?.()).catch(() => {});
             if (attempt && !attempt.cancelled) attempt.status = 'connected';
             return done();
         } catch {
@@ -282,6 +287,7 @@ export function mountOtPairing(app: Express, admin: RequestHandler, options: Pai
             if (response.ok) {
                 try {
                     await ot.set(result(response.data, expect));
+                    void Promise.resolve(options.onPaired?.()).catch(() => {});
                     a.status = 'connected';
                 } catch {
                     fail('invalid_response');

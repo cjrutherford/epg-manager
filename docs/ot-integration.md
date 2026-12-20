@@ -26,6 +26,30 @@ Verify pairing, sign-in, consent denial, protected media and directory visibilit
 
 A connected data directory contains a .ot-connected marker. Losing both the environment and the stored configuration stops startup to protect private recordings. After a disconnect the marker stays, and recordings owned by viewers are hidden from standalone guests (administrators still see them). For rollback restore the working configuration or restore a pre-connection backup into an isolated data directory. Never point an older unrestricted application at the connected data directory.
 
+## Access levels and server name
+
+Setting `ot.access` (Admin -> Settings -> Optimistic Tanuki -> Who can watch) controls who may use a connected server. It is stored in the settings table and applies on the next request with no restart. `TD_OT_ACCESS=private|members|public` overrides it and locks the control. Standalone servers and the admin password session are unaffected at every level.
+
+| Level | Watch (guide, channels, streams, playlist, EPG files) | DVR, recordings, activity, social, hidden recordings, writes |
+|---|---|---|
+| `private` | Owner, moderators and viewers the owner approved | Same set, signed in |
+| `members` (default) | Any signed-in OT account | Signed in |
+| `public` | Anyone, no sign-in | Signed in (anonymous gets 401) |
+
+`/api/viewer/session` returns `access` (and, on private servers, `approval`: `approved`, `pending` or `denied`) so clients know whether sign-in is optional.
+
+**Public.** Anonymous requests are allowed only for these read-only routes: `/api/guide`, `/api/categories`, `/api/channel/:id/programs`, `/api/channel/:id/stream`, `/api/stream/keepalive/:id`, `/files/streams/**`, `playlist.m3u`/`channels.m3u` and `epg.xml`/`guide.xml` (and `.gz`). Everything else, including every write, needs a viewer session. Anonymous stream starts (`/api/channel/:id/stream` and `index.m3u8`) are limited per client IP to 20 a minute (`TD_OT_ANON_STREAMS_PER_MIN`), answered with 429 and `Retry-After`. Segments are not limited. Playback proof: a proof is bound to a viewer identity and to that viewer's own segment reads, so anonymous viewers never receive one (`POST /api/viewer/playback-proof` returns 401) and cannot join OT chat rooms. Signed-in proofs are unchanged. The browser-local recorder still works anonymously, because it records the stream the viewer is already allowed to watch. Server DVR needs sign-in.
+
+**Private.** The local table `viewer_access` (viewer id, display name, status `pending|approved|denied`, created, updated) is the allowlist. A signed-in viewer who is not approved gets `403 {"error":"access_pending","status":"pending"}` on every route, a pending row is created, and the client shows a Request access screen. The admin lists and approves, denies or removes them in Settings (`GET /api/ot/access/viewers`, `POST /api/ot/access/viewers/:viewer` with `{status}`, `DELETE`). Owner and moderators are always allowed:
+
+- The viewer session only carries a one-way id derived from the OT account (`sub`), never a display name. The owner is matched by OT account id: if the pairing result's `installation.owner` includes `id` (or `sub`/`account_id`) it is stored as `ot.owner_id` and compared to each viewer's derived id. `ot.owner` is a display handle and is never used for authorisation.
+- If OT sends only a handle, the owner is not recognised automatically. Sign in as yourself, then approve your own pending request in Settings.
+- A signed identity token with `moderator: true` or `roles` containing `moderator` is approved at sign-in. If OT does not send these claims, approve moderators by hand.
+
+**Server name.** `ot.name` (1-60 characters, trimmed) is the name shown on OT and is sent as `client_name` in both pairing flows. It defaults to the first DNS label of the public origin (`https://teevee.example.org` gives `teevee`), never the container hostname. A server without a public origin falls back to `Tuner Daemon` until named.
+
+**Reporting to OT.** When access or name changes while connected, and once after each successful pairing, the daemon calls `POST {issuer}/api/tuner/v1/installation` with `Authorization: Bearer <installation JWT, aud tuner-admin>` and a JSON body `{"access":"public","name":"teevee"}` (either field optional). OT answers 200 `{ok:true, access, name}`. A 404 means OT predates the route: the local setting is kept and Settings shows a non-blocking notice. Network errors are treated the same way and never block the change.
+
 ## Sign-in and logout
 
 The server advertises its canonical origin in the viewer session response. For a remote HTTPS server the Android shell opens sign-in in the device browser. Playback continues on that server's site in the browser. The native app does not receive the viewer cookie. A shared channel is preserved through the callback. On a shared device, sign out before switching users.

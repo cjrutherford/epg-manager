@@ -15,6 +15,10 @@ interface Session {
     issuer?: string;
     origin?: string;
     chat?: boolean;
+    /** Who the server lets in. Absent on older servers, which behave as 'members'. */
+    access?: 'private' | 'members' | 'public';
+    /** On a private server, this viewer's standing. */
+    approval?: 'approved' | 'pending' | 'denied';
 }
 
 @Injectable({ providedIn: 'root' })
@@ -23,6 +27,14 @@ export class ViewerSession {
     session?: Session;
     get active() {
         return this.session?.mode === 'connected' && !!this.session.authenticated;
+    }
+    /** True when anonymous visitors may watch, so sign-in is optional. */
+    get optionalSignIn() {
+        return this.session?.mode === 'connected' && this.session.access === 'public';
+    }
+    get awaitingApproval() {
+        return this.session?.mode === 'connected' && !!this.session.authenticated &&
+            !!this.session.approval && this.session.approval !== 'approved';
     }
     async restore() {
         try {
@@ -85,7 +97,8 @@ export const viewerGuard: CanActivateFn = async (route) => {
     const router = inject(Router);
     if (!serverUrl()) return router.createUrlTree(['/sign-in']);
     await viewer.restore();
-    if (!viewer.session || (viewer.session.mode === 'connected' && !viewer.active)) {
+    if (viewer.awaitingApproval) return router.createUrlTree(['/access']);
+    if (!viewer.session || (viewer.session.mode === 'connected' && !viewer.active && !viewer.optionalSignIn)) {
         return router.createUrlTree(['/sign-in'], { queryParams: route.queryParams });
     }
     return true;

@@ -1,4 +1,5 @@
 import { inject } from '@angular/core';
+import { Router } from '@angular/router';
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { catchError, throwError } from 'rxjs';
 import { AuthService } from './auth.service';
@@ -12,6 +13,7 @@ import { AuthService } from './auth.service';
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
     const auth = inject(AuthService);
+    const router = inject(Router);
 
     const token = auth.getToken();
     const request = token && isApiRequest(req.url)
@@ -20,6 +22,11 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
     return next(request).pipe(
         catchError((error: unknown) => {
+            // A private server answers signed-in but unapproved viewers with 403 access_pending.
+            if (error instanceof HttpErrorResponse && error.status === 403 &&
+                error.error?.error === 'access_pending' && !router.url.startsWith('/access')) {
+                void router.navigate(['/access']);
+            }
             if (error instanceof HttpErrorResponse && error.status === 401 && isApiRequest(req.url)) {
                 // Only meaningful if we thought we were signed in. An anonymous
                 // viewer hitting an admin endpoint gets the error surfaced by the

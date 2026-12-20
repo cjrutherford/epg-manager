@@ -8,6 +8,10 @@ export const routes: Routes = [
         loadComponent: () => import('./watch/viewer-login.component').then(m => m.ViewerLoginComponent)
     },
     {
+        path: 'access',
+        loadComponent: () => import('./watch/access-pending.component').then(m => m.AccessPendingComponent)
+    },
+    {
         path: 'watch/link',
         loadComponent: () => import('./watch/device-link.component').then(m => m.DeviceLinkComponent)
     },

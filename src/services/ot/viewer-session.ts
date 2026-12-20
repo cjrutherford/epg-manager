@@ -6,6 +6,17 @@ import { authorize, Connection, digest, exchange, nonce, OtConnection } from './
 import { mountWhenConnected } from './hot';
 import { mountPairing, pairingSchema } from './viewer-pairing';
 import { ViewerActivity } from '../viewer-activity';
+import { StreamManager } from '../stream';
+import {
+    accessSchema,
+    Admission,
+    mountAccessAdmin,
+    ownerViewer,
+    publicRoute,
+    RateLimiter,
+    streamStart,
+    type AccessOptions,
+} from './access';
 
 export async function initViewerStore(db: Client) {
     await db.batch(
@@ -13,6 +24,7 @@ export async function initViewerStore(db: Client) {
             ...syncSchema,
             'CREATE TABLE IF NOT EXISTS viewer_sessions (hash TEXT PRIMARY KEY, viewer TEXT NOT NULL, expires INTEGER NOT NULL)',
             pairingSchema,
+            ...accessSchema,
             'CREATE TABLE IF NOT EXISTS viewer_preferences (viewer TEXT, kind TEXT, channel TEXT, active INTEGER, edited INTEGER, PRIMARY KEY(viewer,kind,channel))',
             'CREATE TABLE IF NOT EXISTS viewer_recordings (recording INTEGER PRIMARY KEY REFERENCES scheduled_recordings(id) ON DELETE CASCADE, owner TEXT NOT NULL)',
             'CREATE TABLE IF NOT EXISTS viewer_shares (recording INTEGER REFERENCES viewer_recordings(recording) ON DELETE CASCADE, viewer TEXT, PRIMARY KEY(recording,viewer))',
@@ -33,15 +45,25 @@ export function mountViewers(
     app: Express,
     db: Client,
     connected: Connection | null | OtConnection,
-    admin: (req: Request) => boolean
+    admin: (req: Request) => boolean,
+    options: AccessOptions & { anonymousStreams?: number } = {}
 ) {
     const ot = connected instanceof OtConnection ? connected : OtConnection.fixed(connected);
+    const admission = new Admission(db, ot);
+    mountAccessAdmin(
+        app,
+        db,
+        ot,
+        (req, res, next) => (admin(req) ? next() : res.status(401).json({ error: 'Unauthorized' })),
+        admission,
+        options
+    );
     // Answered here while no viewer layer is active. Once connected the router below takes over.
     app.get('/api/viewer/session', (_, res, next) => {
         if (ot.viewer()) return next();
         res.set('Cache-Control', 'no-store').json({ mode: 'standalone' });
     });
-    mountWhenConnected(app, ot, (o) => o.viewer(), (app, config) => mountConnected(app, db, config, admin, ot));
+    mountWhenConnected(app, ot, (o) => o.viewer(), (app, config) => mountConnected(app, db, config, admin, ot, admission, options.anonymousStreams));
 }
 
 function mountConnected(
@@ -49,8 +71,11 @@ function mountConnected(
     db: Client,
     config: Connection,
     admin: (req: Request) => boolean,
-    ot: OtConnection
+    ot: OtConnection,
+    admission: Admission,
+    anonymousStreams = Number(process.env.TD_OT_ANON_STREAMS_PER_MIN) || 20
 ) {
+    const limiter = new RateLimiter(anonymousStreams);
     const activity = new ViewerActivity();
     const sessionHash = (token: string) => digest(JSON.stringify([config.issuer, config.serverId, token]));
     const options = {
@@ -114,7 +139,7 @@ function mountConnected(
             } catch {
                 return res.redirect(303, '/watch?signin=failed');
             }
-            const { viewer, generation } = identity;
+            const { viewer, generation, name: display, moderator } = identity;
             const session = nonce(),
                 maxAge = 24 * 3600000;
             await db.batch(
@@ -142,6 +167,10 @@ function mountConnected(
                 ],
                 'write'
             );
+            // OT vouches for moderators in the signed identity, and the owner is matched by account id.
+            if (moderator) await admission.trust(viewer, display);
+            else if (viewer === ownerViewer(ot)) await admission.trust(viewer, display || ot.owner || '');
+            else await admission.status(viewer, display);
             res.cookie(name, session, { ...options, maxAge });
             if (entry.next === 'link') return res.redirect(303, '/watch/link');
             res.redirect(
@@ -175,9 +204,19 @@ function mountConnected(
         })
     );
     mountPairing(app, db, config.origin, sessionHash, handle);
-    app.get('/api/viewer/session', (_, res) =>
-        res.json({
+    app.get(
+        '/api/viewer/session',
+        handle(async (_, res) => {
+            const access = ot.access();
+            // Only a private server needs the answer, and asking records a pending request.
+            const approval =
+                access === 'private' && res.locals.viewer
+                    ? await admission.status(res.locals.viewer)
+                    : undefined;
+            res.json({
             mode: 'connected',
+            access,
+            approval,
             origin: config.origin,
             authenticated: !!res.locals.viewer,
             expires: res.locals.expires,
@@ -186,6 +225,7 @@ function mountConnected(
             listed: config.listed,
             issuer: config.issuer,
             chat: !!ot.keyFile(),
+            });
         })
     );
     app.post(
@@ -203,15 +243,36 @@ function mountConnected(
         })
     );
     // Guard the entire API including aliases, exports, segment requests and range reads.
-    app.use((req, res, next) => {
-        if (
-            /^\/api\/(auth(|\/logout|\/status)|health|has-data|version)\/?$/i.test(req.path) ||
-            res.locals.viewer ||
-            admin(req)
-        )
-            return next();
-        res.status(401).json({ error: 'Viewer sign-in required' });
-    });
+    app.use(
+        handle(async (req, res, next) => {
+            if (
+                /^\/api\/(auth(|\/logout|\/status)|health|has-data|version)\/?$/i.test(req.path) ||
+                admin(req)
+            )
+                return next();
+            const level = ot.access();
+            if (!res.locals.viewer) {
+                // Public servers admit anonymous visitors to read-only watch routes only.
+                if (level === 'public' && publicRoute(req)) {
+                    if (streamStart(req, (id) => StreamManager.isActive(id))) {
+                        const wait = limiter.hit(req.ip || 'unknown');
+                        if (wait) {
+                            res.set('Retry-After', String(wait));
+                            return res.status(429).json({ error: 'Too many stream starts. Try again shortly.' });
+                        }
+                    }
+                    return next();
+                }
+                return res.status(401).json({ error: 'Viewer sign-in required' });
+            }
+            if (level === 'private') {
+                const approval = await admission.status(res.locals.viewer);
+                if (approval !== 'approved')
+                    return res.status(403).json({ error: 'access_pending', status: approval });
+            }
+            next();
+        })
+    );
     const active = mountPlaybackProof(app, db, config, ot.keyFile());
     app.post(
         '/api/viewer/activity',

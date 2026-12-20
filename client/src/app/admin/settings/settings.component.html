@@ -162,6 +162,45 @@
             <p>This server has no public HTTPS address, so it connects as home network only. Social and viewer sign-in need a public HTTPS address.</p>
           }
         }
+        <h3>Server name</h3>
+        <label>Name shown on Optimistic Tanuki
+          <input type="text" maxlength="60" [(ngModel)]="otName" [placeholder]="otNamePlaceholder" data-testid="ot-name">
+        </label>
+        <button class="btn btn-secondary" (click)="saveOtName()">Save name</button>
+        @if (ot.connected) {
+          <h3>Who can watch</h3>
+          @if (otAccessLocked) { <p>Set by TD_OT_ACCESS. Change the variable and restart to alter it.</p> }
+          <div role="radiogroup" aria-label="Who can watch">
+            @for (option of otAccessOptions; track option.value) {
+              <label style="display:block;">
+                <input type="radio" name="otAccess" [value]="option.value" [checked]="otAccess === option.value"
+                  [disabled]="otAccessLocked" (change)="setOtAccess(option.value)">
+                <strong>{{option.label}}</strong> · {{option.hint}}
+              </label>
+            }
+          </div>
+          @if (otReport === 'unsupported') {
+            <p>Optimistic Tanuki does not support access levels yet, so it cannot show this. The setting still applies here.</p>
+          } @else if (otReport === 'failed') {
+            <p>Optimistic Tanuki could not be reached to update this. The setting still applies here.</p>
+          }
+          @if (otAccess === 'private') {
+            <h3>Viewer requests</h3>
+            <p>You and moderators are always allowed. Everyone else signs in with Optimistic Tanuki and waits here for approval.
+              If this list shows your own account, approve it.</p>
+            @if (!otViewers.length) { <p>No requests yet.</p> }
+            <ul>
+              @for (v of otViewers; track v.viewer) {
+                <li>
+                  {{v.name || 'Unnamed viewer'}} <code>{{v.viewer.slice(0, 8)}}</code> · {{v.status}}
+                  @if (v.status !== 'approved') { <button class="btn btn-secondary" (click)="setOtViewer(v.viewer, 'approved')">Approve</button> }
+                  @if (v.status !== 'denied') { <button class="btn btn-secondary" (click)="setOtViewer(v.viewer, 'denied')">Deny</button> }
+                  <button class="btn btn-secondary" (click)="removeOtViewer(v.viewer)">Remove</button>
+                </li>
+              }
+            </ul>
+          }
+        }
       </section>
     }
     <div class="settings-save-bar">
