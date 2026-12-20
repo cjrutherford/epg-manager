@@ -33,6 +33,7 @@ export const USER_TABLES = [
     'channel_hidden',
     'viewer_state',
     'viewer_grants',
+    'viewer_access',
     'viewer_shares',
     'viewer_recordings',
     'viewer_preferences',

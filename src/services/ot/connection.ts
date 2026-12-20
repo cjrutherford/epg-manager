@@ -47,6 +47,31 @@ export interface SettingsStore {
 
 export interface PairedInstallation extends Connection {
     owner?: string;
+    // The owner's OT account id, when the pairing result carries one.
+    ownerId?: string;
+}
+
+export type Access = 'private' | 'members' | 'public';
+export const ACCESS_LEVELS: readonly Access[] = ['private', 'members', 'public'];
+export const validAccess = (value: unknown): value is Access => ACCESS_LEVELS.includes(value as Access);
+
+/** First DNS label of an origin host, e.g. https://teevee.example.org gives "teevee". Never an IP. */
+export function originLabel(origin: string | undefined) {
+    if (!origin) return '';
+    try {
+        const host = new URL(origin).hostname;
+        if (!host || host.includes(':') || /^[\d.]+$/.test(host)) return host === 'localhost' ? host : '';
+        return host.split('.')[0].slice(0, 60);
+    } catch {
+        return '';
+    }
+}
+
+/** A trimmed 1-60 character server name, or undefined when the value does not qualify. */
+export function validName(value: unknown) {
+    if (typeof value !== 'string') return undefined;
+    const name = value.trim();
+    return name.length >= 1 && name.length <= 60 ? name : undefined;
 }
 
 const SERVER_ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -62,7 +87,12 @@ export const validServerId = (value: unknown): value is string =>
 export class OtConnection extends EventEmitter {
     readonly managed: boolean;
     owner?: string;
+    ownerId?: string;
     connectedAt?: string;
+    // Outcome of the last installation report to OT, shown in Settings.
+    report?: 'ok' | 'unsupported' | 'failed';
+    private accessLevel: Access = 'members';
+    private serverName?: string;
     private current: Connection | null;
     private readonly env: NodeJS.ProcessEnv;
     private readonly store?: SettingsStore;
@@ -102,8 +132,42 @@ export class OtConnection extends EventEmitter {
         return this.managed ? this.env.TD_OT_KEY_FILE : this.dbKeyFile;
     }
 
+    /** TD_OT_ACCESS wins over the stored setting and locks it. */
+    get accessLocked() {
+        return validAccess(this.env.TD_OT_ACCESS);
+    }
+
+    access(): Access {
+        return validAccess(this.env.TD_OT_ACCESS) ? (this.env.TD_OT_ACCESS as Access) : this.accessLevel;
+    }
+
+    /** The name sent to OT. Defaults to the first label of the public origin, never the container hostname. */
+    name() {
+        return this.serverName || originLabel(this.current?.origin) || 'Tuner Daemon';
+    }
+
+    storedName() {
+        return this.serverName;
+    }
+
+    async setAccess(level: Access) {
+        await this.store?.set('ot.access', level);
+        this.accessLevel = level;
+        this.emit('access', level);
+    }
+
+    async setName(value: string | undefined) {
+        await this.store?.set('ot.name', value ?? '');
+        this.serverName = value;
+        this.emit('name', this.name());
+    }
+
     async load() {
-        if (this.managed || !this.store) return;
+        if (!this.store) return;
+        const stored = (await this.store.get('ot.access')) || '';
+        if (validAccess(stored)) this.accessLevel = stored;
+        this.serverName = validName(await this.store.get('ot.name'));
+        if (this.managed) return;
         const read = async (key: string) => (await this.store!.get('ot.' + key)) || '';
         const issuer = await read('issuer'),
             serverId = await read('server_id'),
@@ -120,6 +184,7 @@ export class OtConnection extends EventEmitter {
             return;
         }
         this.owner = (await read('owner')) || undefined;
+        this.ownerId = (await read('owner_id')) || undefined;
         this.connectedAt = (await read('connected_at')) || undefined;
         this.emit('change', this.current);
     }
@@ -134,9 +199,11 @@ export class OtConnection extends EventEmitter {
             await write('origin', result.origin);
             await write('listed', String(result.listed));
             await write('owner', result.owner ?? '');
+            await write('owner_id', result.ownerId ?? '');
             await write('connected_at', connectedAt);
         }
         this.owner = result.owner;
+        this.ownerId = result.ownerId;
         this.connectedAt = connectedAt;
         this.current = { issuer: result.issuer, origin: result.origin, serverId: result.serverId, listed: result.listed };
         this.emit('change', this.current);
@@ -145,10 +212,10 @@ export class OtConnection extends EventEmitter {
     async clear() {
         if (this.managed) throw new Error('OT connection is managed by environment');
         if (this.store) {
-            for (const key of ['issuer', 'server_id', 'origin', 'listed', 'owner', 'connected_at'])
+            for (const key of ['issuer', 'server_id', 'origin', 'listed', 'owner', 'owner_id', 'connected_at'])
                 await this.store.set('ot.' + key, '');
         }
-        this.owner = this.connectedAt = undefined;
+        this.owner = this.ownerId = this.connectedAt = this.report = undefined;
         this.current = null;
         this.emit('change', null);
     }
@@ -245,5 +312,13 @@ export function verifyIdentity(config: Connection, token: string, keys: JsonWebK
         typeof c.sync_generation === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(c.sync_generation)
             ? String(c.sync_generation)
             : null;
-    return { viewer: digest(JSON.stringify([config.issuer, config.serverId, c.sub])), generation };
+    const label = [c.name, c.preferred_username, c.handle].find((v) => typeof v === 'string' && v.trim());
+    const roles: unknown[] = Array.isArray(c.roles) ? c.roles : [];
+    return {
+        viewer: digest(JSON.stringify([config.issuer, config.serverId, c.sub])),
+        generation,
+        name: label ? String(label).trim().slice(0, 80) : '',
+        // Only trusted because the whole token is signed by OT.
+        moderator: c.moderator === true || roles.includes('moderator'),
+    };
 }

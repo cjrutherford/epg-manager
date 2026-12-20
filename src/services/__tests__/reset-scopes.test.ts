@@ -31,6 +31,7 @@ const LIVE_SCHEMA = [
   'tvmaze_cache',
   'viewer_state',
   'viewer_grants',
+  'viewer_access',
   'viewer_shares',
   'viewer_recordings',
   'viewer_preferences',

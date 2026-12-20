@@ -63,7 +63,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     // Optimistic Tanuki connection
     ot?: {
         connected: boolean; managed: boolean; issuer: string; serverId?: string; origin?: string;
-        listed?: boolean; owner?: string; connectedAt?: string; fingerprint?: string;
+        listed?: boolean; owner?: string; name?: string; connectedAt?: string; fingerprint?: string;
     };
     otListed = false;
     otBusy = false;
@@ -71,12 +71,83 @@ export class SettingsComponent implements OnInit, OnDestroy {
     otSecondsLeft = 0;
     private otTimer?: ReturnType<typeof setInterval>;
 
+    // Access level and server name
+    otAccess: 'private' | 'members' | 'public' = 'members';
+    otAccessLocked = false;
+    otName = '';
+    otNamePlaceholder = '';
+    otReport?: 'ok' | 'unsupported' | 'failed';
+    otViewers: {viewer: string; name: string; status: 'pending' | 'approved' | 'denied'; updated: number}[] = [];
+    readonly otAccessOptions = [
+        {value: 'private' as const, label: 'Private', hint: 'Only you, moderators and viewers you approve can watch.'},
+        {value: 'members' as const, label: 'Optimistic Tanuki users', hint: 'Anyone signed in with an Optimistic Tanuki account can watch.'},
+        {value: 'public' as const, label: 'Public', hint: 'Anyone with the link can watch. Recording and social features still need sign-in.'},
+    ];
+
     get otHttps() { return this.isBrowser && location.protocol === 'https:'; }
 
     loadOt() {
         this.http.get<NonNullable<typeof this.ot>>('/api/ot/connection').subscribe({
-            next: data => { this.ot = data; this.cdr.markForCheck(); },
+            next: data => { this.ot = data; this.otNamePlaceholder = data.name || ''; this.cdr.markForCheck(); },
             error: () => {},
+        });
+        this.http.get<any>('/api/ot/access').subscribe({
+            next: a => { this.applyAccess(a); this.loadOtViewers(); },
+            error: () => {},
+        });
+    }
+
+    private applyAccess(a: any) {
+        this.otAccess = a.access;
+        this.otAccessLocked = !!a.locked;
+        this.otName = a.customName || '';
+        this.otNamePlaceholder = a.name || this.otNamePlaceholder;
+        this.otReport = a.report;
+        this.cdr.markForCheck();
+    }
+
+    private saveOtAccess(body: {access?: string; name?: string}, done: string) {
+        this.http.put<any>('/api/ot/access', body).subscribe({
+            next: a => {
+                this.applyAccess(a);
+                if (a.report === 'unsupported') this.toast.show(done + ' saved here. Optimistic Tanuki is too old to receive it yet.', 'info');
+                else if (a.report === 'failed') this.toast.show(done + ' saved here. Optimistic Tanuki could not be reached.', 'warning');
+                else this.toast.show(done + ' saved.', 'success');
+                this.loadOtViewers();
+            },
+            error: err => { this.toast.show(err?.error?.error || 'Could not save.', 'warning'); this.loadOt(); },
+        });
+    }
+
+    setOtAccess(level: 'private' | 'members' | 'public') {
+        if (this.otAccessLocked || level === this.otAccess) return;
+        this.otAccess = level;
+        this.saveOtAccess({access: level}, 'Access level');
+    }
+
+    saveOtName() {
+        this.saveOtAccess({name: this.otName.trim()}, 'Server name');
+    }
+
+    loadOtViewers() {
+        if (this.otAccess !== 'private') { this.otViewers = []; return; }
+        this.http.get<typeof this.otViewers>('/api/ot/access/viewers').subscribe({
+            next: v => { this.otViewers = v; this.cdr.markForCheck(); },
+            error: () => {},
+        });
+    }
+
+    setOtViewer(viewer: string, status: 'approved' | 'denied') {
+        this.http.post('/api/ot/access/viewers/' + encodeURIComponent(viewer), {status}).subscribe({
+            next: () => this.loadOtViewers(),
+            error: () => this.toast.show('Could not update that viewer.', 'warning'),
+        });
+    }
+
+    removeOtViewer(viewer: string) {
+        this.http.delete('/api/ot/access/viewers/' + encodeURIComponent(viewer)).subscribe({
+            next: () => this.loadOtViewers(),
+            error: () => this.toast.show('Could not remove that viewer.', 'warning'),
         });
     }
 

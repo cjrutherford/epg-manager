@@ -3,6 +3,7 @@ import { mountOtPairing } from './services/ot/pairing';
 import { hiddenFromGuests, mountHiddenRecordings, notViewerOwned } from './services/ot/hidden-recordings';
 import { startSync } from './services/ot/sync';
 import { OtConnection } from './services/ot/connection';
+import { reportInstallation } from './services/ot/access';
 import { mountViewers } from './services/ot/viewer-session';
 import { mountViewerDvr, recordingAccess } from './services/ot/viewer-dvr';
 import { StreamAnalyzer } from './services/stream-analyzer';
@@ -115,7 +116,7 @@ const ot = new OtConnection({
 const otMarker = path.join(DB_DIR, '.ot-connected');
 const hideViewerRecordings = hiddenFromGuests(ot, () => fs.existsSync(otMarker), hasValidSession);
 mountRegistration(app, requireAuth, DB_DIR, ot);
-mountOtPairing(app, requireAuth, { ot, dir: DB_DIR, weakPassword: () => isWeakPassword(ADMIN_PASSWORD) });
+mountOtPairing(app, requireAuth, { ot, dir: DB_DIR, weakPassword: () => isWeakPassword(ADMIN_PASSWORD), onPaired: () => reportInstallation(ot) });
 mountViewers(app, db, ot, hasValidSession);
 mountViewerDvr(app, db, checkScheduledRecordings, { cancel: cancelRec, stop: stopRecording }, ot);
 mountHiddenRecordings(app, db, hideViewerRecordings);
@@ -194,7 +195,8 @@ app.use('/files/iptv-org-playlists', requireAuth, express.static(path.join(DB_DI
 
 // Output playlist and guide files (accessible at root or /files/ for backward compatibility)
 const servePlaylistM3u = async (req: express.Request, res: express.Response) => {
-    if (ot.viewer() && !hasValidSession(req)) return res.sendStatus(403);
+    // Public servers share the playlist with anyone; otherwise it stays admin-only while connected.
+    if (ot.viewer() && ot.access() !== 'public' && !hasValidSession(req)) return res.sendStatus(403);
     const m3uPath = path.join(DB_DIR, 'playlist.m3u');
     if (fs.existsSync(m3uPath)) {
         setOpenCorsHeaders(req, res);
