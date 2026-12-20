@@ -18,12 +18,21 @@ final class LivePlayback {
         return Math.min(15000L, 1000L << Math.min(4, attempt - 1));
     }
 
-    static ExoPlayer create(Context context) {
+    static ExoPlayer create(Context context) { return create(context, "", ""); }
+
+    static ExoPlayer create(Context context, String origin, String token) {
         // A cold tune can take up to 30 seconds while the server opens the source.
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory().setReadTimeoutMs(35000);
         DefaultDataSource.Factory data = new DefaultDataSource.Factory(context, http);
         return new ExoPlayer.Builder(context)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(data))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(new androidx.media3.datasource.ResolvingDataSource.Factory(data, spec -> {
+                android.net.Uri expected = android.net.Uri.parse(origin);
+                if (!token.isEmpty() && expected.getScheme() != null && expected.getScheme().equals(spec.uri.getScheme())
+                    && expected.getAuthority() != null && expected.getAuthority().equals(spec.uri.getAuthority())) {
+                    return spec.withAdditionalHeaders(java.util.Collections.singletonMap("X-Viewer-Session", token));
+                }
+                return spec;
+            })))
             .setLoadControl(buffer()).build();
     }
 

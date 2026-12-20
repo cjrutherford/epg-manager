@@ -41,7 +41,7 @@ public class MiniPlayer extends Plugin {
         return true;
     }
 
-    private void create() {
+    private void create(String origin, String token) {
         video = new PlayerView(screen());
         video.setUseController(false);
         video.setBackgroundColor(0xff000000);
@@ -49,7 +49,7 @@ public class MiniPlayer extends Plugin {
         video.setOnClickListener(v -> expand(!full));
         FrameLayout root = screen().findViewById(android.R.id.content);
         root.addView(video, new FrameLayout.LayoutParams(1, 1));
-        player = LivePlayback.create(screen());
+        player = LivePlayback.create(screen(), origin, token);
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.setHandleAudioBecomingNoisy(true);
         video.setPlayer(player);
@@ -209,6 +209,21 @@ public class MiniPlayer extends Plugin {
         });
     }
 
+    @PluginMethod public void openSignIn(PluginCall call) {
+        Uri uri = Uri.parse(call.getString("url", ""));
+        if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
+            || !"/watch/link".equals(uri.getPath())) {
+            call.reject("Sign-in requires an HTTPS server");
+            return;
+        }
+        try {
+            getActivity().startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, uri));
+            call.resolve();
+        } catch (android.content.ActivityNotFoundException e) {
+            call.reject("No browser available");
+        }
+    }
+
     @PluginMethod public void play(PluginCall call) {
         Uri uri = Uri.parse(call.getString("url", ""));
         if (!"https".equals(uri.getScheme()) && !"http".equals(uri.getScheme())) {
@@ -221,7 +236,7 @@ public class MiniPlayer extends Plugin {
             // A new channel can have a different decoder output size. Keep the
             // surface for window changes, but never reuse the old channel's buffers.
             if (player != null) release();
-            create();
+            create(call.getString("origin", ""), call.getString("session", ""));
             live = call.getBoolean("live", true);
             paused = false;
             attempts = 0;

@@ -76,3 +76,23 @@ npm --prefix client run build
 npm test -- --runInBand --runTestsByPath src/services/ot/__tests__/*.test.ts src/services/__tests__/reset-scopes.test.ts
 npx playwright test --config=playwright.config.ts --project=e2e e2e/tablet-guide.spec.ts e2e/ot-social.spec.ts
 ```
+
+### Android mobile sign-in return
+
+The Android phone and tablet app uses the existing viewer device-link endpoints.
+Sign-in opens the selected HTTPS server's approval page in the system browser.
+The public approval code survives the browser OAuth callback. After approval,
+the browser offers a fixed `tunerdaemon://sign-in` link to reopen the app.
+The app polls with its separate device code and stores the returned viewer
+session for that server until expiry. Neither the device code nor the session
+token is put in the browser URL.
+
+API calls and native playback requests to the selected server carry the viewer
+session. Sign-out removes the local session after the server acknowledges logout.
+A server and mobile release containing this change are both needed for the
+return link. An older server's device approval still works by switching back
+to the app manually.
+
+Verification covers browser approval, code retention across the OAuth return,
+app session restoration, expiry, the native player session and Android deep-link
+resolution on an emulator. Real OT account approval remains a release smoke test.

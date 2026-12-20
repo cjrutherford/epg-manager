@@ -1,3 +1,4 @@
+import { clearViewerToken } from './native-viewer';
 import { serverUrl } from './server-url';
 import { ToastService } from './toast.service';
 import { Injectable, inject } from '@angular/core';
@@ -80,6 +81,7 @@ export class ViewerSession {
         );
         try {
             await firstValueFrom(this.http.post('/api/viewer/logout', {}).pipe(timeout(8000)));
+            clearViewerToken();
             location.replace((await remote) ? '/watch' : '/watch?socialLogout=unconfirmed');
         } catch {
             this.leaving = false;
