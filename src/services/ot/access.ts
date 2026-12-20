@@ -30,11 +30,21 @@ const PUBLIC_READ = [
     /^\/(files\/)?(epg|guide)\.xml(\.gz)?\/?$/,
 ];
 // Only the entry point counts: players re-fetch index.m3u8 every few seconds while watching.
-const STREAM_START = [/^\/api\/channel\/[^/]+\/stream\/?$/];
+const STREAM_START = /^\/api\/channel\/[^/]+\/stream\/?$/;
+const MANIFEST = /^\/files\/streams\/([^/]+)\/index\.m3u8$/;
 
 export const publicRoute = (req: Pick<Request, 'method' | 'path'>) =>
     ['GET', 'HEAD'].includes(req.method) && PUBLIC_READ.some((re) => re.test(req.path));
-export const streamStart = (req: Pick<Request, 'path'>) => STREAM_START.some((re) => re.test(req.path));
+/**
+ * Whether a request starts an encoder. The channel stream route always does; the
+ * live manifest only when nothing is running yet, so playlist refreshes of an
+ * already playing channel are not counted.
+ */
+export const streamStart = (req: Pick<Request, 'path'>, running: (id: string) => boolean = () => true) => {
+    if (STREAM_START.test(req.path)) return true;
+    const manifest = MANIFEST.exec(req.path);
+    return !!manifest && !running(decodeURIComponent(manifest[1]));
+};
 
 /** Fixed-window per-key counter. Small and in-memory: a restart simply forgives everyone. */
 export class RateLimiter {

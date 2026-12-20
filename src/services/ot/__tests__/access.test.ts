@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { digest, originLabel, OtConnection, validName } from '../connection';
 import { loadOrCreateKey } from '../installation-key';
-import { RateLimiter, reportInstallation } from '../access';
+import { RateLimiter, reportInstallation, streamStart } from '../access';
+import { StreamManager } from '../../stream';
 import { initViewerStore, mountViewers } from '../viewer-session';
 
 const SERVER = 'srv';
@@ -97,10 +98,20 @@ describe('access gate', () => {
         }
     });
 
+    test('a manifest counts as a start only when no encoder is running', () => {
+        expect(streamStart({ path: '/api/channel/x/stream' }, () => true)).toBe(true);
+        expect(streamStart({ path: '/files/streams/x/index.m3u8' }, () => true)).toBe(false);
+        expect(streamStart({ path: '/files/streams/x/index.m3u8' }, () => false)).toBe(true);
+        expect(streamStart({ path: '/files/streams/x/seg.ts' }, () => false)).toBe(false);
+    });
+
     test('public: anonymous stream starts are rate limited per IP, segments are not', async () => {
         const h = await harness({ TD_OT_ACCESS: 'public' });
         try {
+            // Manifest refreshes of a channel that is already playing are not starts.
+            const running = jest.spyOn(StreamManager, 'isActive').mockReturnValue(true);
             for (let i = 0; i < 50; i++) expect(await status(h.call('/files/streams/x/index.m3u8'))).toBe(200);
+            running.mockRestore();
             expect(await status(h.call('/api/channel/x/stream'))).toBe(200);
             expect(await status(h.call('/api/channel/x/stream'))).toBe(200);
             const limited = await h.call('/api/channel/x/stream');

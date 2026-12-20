@@ -6,6 +6,7 @@ import { authorize, Connection, digest, exchange, nonce, OtConnection } from './
 import { mountWhenConnected } from './hot';
 import { mountPairing, pairingSchema } from './viewer-pairing';
 import { ViewerActivity } from '../viewer-activity';
+import { StreamManager } from '../stream';
 import {
     accessSchema,
     Admission,
@@ -253,7 +254,7 @@ function mountConnected(
             if (!res.locals.viewer) {
                 // Public servers admit anonymous visitors to read-only watch routes only.
                 if (level === 'public' && publicRoute(req)) {
-                    if (streamStart(req)) {
+                    if (streamStart(req, (id) => StreamManager.isActive(id))) {
                         const wait = limiter.hit(req.ip || 'unknown');
                         if (wait) {
                             res.set('Retry-After', String(wait));
