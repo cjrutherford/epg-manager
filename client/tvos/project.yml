@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.17.1"
-    CURRENT_PROJECT_VERSION: "1701"
+    MARKETING_VERSION: "0.17.2"
+    CURRENT_PROJECT_VERSION: "1702"
 targets:
   TunerDaemonTV:
     type: application
