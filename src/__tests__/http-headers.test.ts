@@ -21,6 +21,7 @@ describe('http headers', () => {
     expect(headers.get('Access-Control-Allow-Origin')).toBe('*');
     expect(headers.get('Access-Control-Allow-Methods')).toContain('OPTIONS');
     expect(headers.get('Access-Control-Allow-Headers')).toContain('Range');
+    expect(headers.get('Access-Control-Allow-Headers')).toContain('X-Viewer-Session');
     expect(headers.get('Access-Control-Expose-Headers')).toContain('Content-Range');
     expect(headers.get('Cross-Origin-Resource-Policy')).toBe('cross-origin');
   });

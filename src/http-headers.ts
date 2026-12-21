@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 
 const DEFAULT_ALLOWED_HEADERS = [
     'Authorization',
+    'X-Viewer-Session',
     'Content-Type',
     'Accept',
     'Origin',
