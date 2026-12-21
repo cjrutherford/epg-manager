@@ -16,15 +16,27 @@ const angularNodeAppEngine = new AngularNodeAppEngine({
   trustProxyHeaders: true,
 });
 
+// The public web server is also the Android app's API proxy. Its preflight
+// and proxied responses must allow the same headers as the backend.
+function corsHeaders(req: express.Request): Record<string, string> {
+  const requested = req.get('Access-Control-Request-Headers')?.trim();
+  return {
+    'access-control-allow-origin': '*',
+    'access-control-allow-methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
+    'access-control-allow-headers': requested ||
+      'Content-Type, Authorization, X-Viewer-Session, Range, Cache-Control, Last-Event-ID, If-None-Match, If-Modified-Since, X-Requested-With',
+    'access-control-expose-headers': 'Accept-Ranges, Content-Length, Content-Range, Content-Type, ETag, Last-Modified, Location',
+    'access-control-max-age': '86400',
+  };
+}
+
 export function app(): express.Express {
   const server = express();
   server.set('trust proxy', true);
 
   // Enable CORS for mobile apps and external API clients
   server.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    for (const [name, value] of Object.entries(corsHeaders(req))) res.setHeader(name, value);
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);
       return;
@@ -56,9 +68,7 @@ export function app(): express.Express {
       // Ensure CORS headers are also appended to the proxied response
       const headers = {
         ...proxyRes.headers,
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+        ...corsHeaders(req)
       };
       res.writeHead(proxyRes.statusCode || 500, headers);
       if (proxyRes.headers['content-type'] === 'text/event-stream') {
