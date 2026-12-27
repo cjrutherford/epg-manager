@@ -14,14 +14,16 @@ if (!fs.existsSync(dbPath)) {
   fs.writeFileSync(dbPath, '');
 }
 
-export const db = createClient({
-  url: `file:${dbPath}`,
-});
+export function openDatabase() {
+  return createClient({ url: `file:${dbPath}` });
+}
+
+export const db = openDatabase();
 
 export async function configureConnection() {
+  await db.execute('PRAGMA busy_timeout = 5000;');
   await db.execute('PRAGMA journal_mode = WAL;');
   await db.execute('PRAGMA synchronous = NORMAL;');
-  await db.execute('PRAGMA busy_timeout = 5000;');
   await db.execute('PRAGMA cache_size = -4000;');
   await db.execute('PRAGMA journal_size_limit = 67108864;');
   await db.execute('PRAGMA temp_store = MEMORY;');

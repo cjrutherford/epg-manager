@@ -385,7 +385,7 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
     }
 
     let matchCount = 0;
-    const updates: Promise<any>[] = [];
+    const updates: { sql: string; args: any[] }[] = [];
 
     for (let i = 0; i < dbChannels.length; i++) {
         const row = dbChannels[i];
@@ -429,21 +429,19 @@ export async function processEpg(epgUrls: string[], options: { skipIptvUpdate?: 
 
         if (match) {
             matchCount++;
-            updates.push(db.execute({
+            updates.push({
                 sql: "UPDATE channels SET matched_epg_id = ?, match_type = ? WHERE id = ?",
                 args: [(match as any)._id, matchType, row.id]
-            }));
+            });
         } else {
-            updates.push(db.execute({
+            updates.push({
                 sql: "UPDATE channels SET matched_epg_id = NULL, match_type = NULL WHERE id = ?",
                 args: [row.id]
-            }));
+            });
         }
     }
 
-    await db.execute("BEGIN TRANSACTION");
-    await Promise.all(updates);
-    await db.execute("COMMIT");
+    await executeBatchUpdates(updates);
 
     emitLog(`EPG processing complete. Matched ${matchCount}/${dbChannels.length} channels against EPG sources.`, "success");
 

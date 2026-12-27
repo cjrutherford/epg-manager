@@ -100,26 +100,19 @@ export async function commitStaging(
         };
     }
 
-    await db.execute('BEGIN TRANSACTION');
     try {
-        await db.execute({
-            sql: `DELETE FROM ${LIVE_TABLE} WHERE source_key = ?`,
-            args: [sourceKey]
-        });
-        await db.execute({
-            sql: `INSERT OR REPLACE INTO ${LIVE_TABLE}
-                    (source_key, provider, name, xmltv_id, lang, site, site_id)
-                  SELECT source_key, provider, name, xmltv_id, lang, site, site_id
-                  FROM ${STAGING_TABLE} WHERE source_key = ?`,
-            args: [sourceKey]
-        });
-        await db.execute({
-            sql: `DELETE FROM ${STAGING_TABLE} WHERE source_key = ?`,
-            args: [sourceKey]
-        });
-        await db.execute('COMMIT');
+        await db.batch([
+            { sql: `DELETE FROM ${LIVE_TABLE} WHERE source_key = ?`, args: [sourceKey] },
+            {
+                sql: `INSERT OR REPLACE INTO ${LIVE_TABLE}
+                        (source_key, provider, name, xmltv_id, lang, site, site_id)
+                      SELECT source_key, provider, name, xmltv_id, lang, site, site_id
+                      FROM ${STAGING_TABLE} WHERE source_key = ?`,
+                args: [sourceKey]
+            },
+            { sql: `DELETE FROM ${STAGING_TABLE} WHERE source_key = ?`, args: [sourceKey] }
+        ], 'write');
     } catch (e: any) {
-        try { await db.execute('ROLLBACK'); } catch (_) { /* nothing to roll back */ }
         return { staged, swapped: false, previousRows, reason: `Swap failed: ${e.message}` };
     }
 

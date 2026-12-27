@@ -1,4 +1,4 @@
-import { db, getSetting } from '../db';
+import { db, getSetting, openDatabase } from '../db';
 import { emitLog, emitProgress, emitProgressComplete } from '../events';
 import axios from 'axios';
 
@@ -322,7 +322,7 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
             }
         }
 
-        const updates: { sql: string; args: any[] }[] = [];
+        const updates: { sql: string; args: any[]; outcome: 'enriched' | 'notFound' }[] = [];
         const cacheMisses: string[] = [];
 
         // Determine updates and cache misses
@@ -330,24 +330,24 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
             if (overridesMap.has(normalized)) {
                 const override = overridesMap.get(normalized);
                 updates.push({
+                    outcome: 'enriched',
                     sql: `UPDATE epg_programs SET tmdb_id = ?, category = COALESCE(NULLIF(category, ''), ?), rating = COALESCE(NULLIF(rating, ''), ?), enriched = 1 WHERE title = ?`,
                     args: [override.tvmaze_id, override.genres, override.rating, title]
                 });
-                stats.enriched++;
             } else if (cacheMap.has(normalized)) {
                 const cached = cacheMap.get(normalized)!;
                 if (cached.tvmaze_id) {
                     updates.push({
+                        outcome: 'enriched',
                         sql: `UPDATE epg_programs SET tmdb_id = ?, category = COALESCE(NULLIF(category, ''), ?), rating = COALESCE(NULLIF(rating, ''), ?), enriched = 1 WHERE title = ?`,
                         args: [cached.tvmaze_id, cached.genres, cached.rating, title]
                     });
-                    stats.enriched++;
                 } else {
                     updates.push({
+                        outcome: 'notFound',
                         sql: `UPDATE epg_programs SET enriched = 1 WHERE title = ?`,
                         args: [title]
                     });
-                    stats.notFound++;
                 }
                 stats.fromCache++;
             } else {
@@ -370,16 +370,16 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
                     if (norm === normalized) {
                         if (show) {
                             updates.push({
+                                outcome: 'enriched',
                                 sql: `UPDATE epg_programs SET tmdb_id = ?, category = COALESCE(NULLIF(category, ''), ?), rating = COALESCE(NULLIF(rating, ''), ?), enriched = 1 WHERE title = ?`,
                                 args: [show.id, show.genres?.join(', ') || '', show.rating?.average ? String(show.rating.average) : null, title]
                             });
-                            stats.enriched++;
                         } else {
                             updates.push({
+                                outcome: 'notFound',
                                 sql: `UPDATE epg_programs SET enriched = 1 WHERE title = ?`,
                                 args: [title]
                             });
-                            stats.notFound++;
                         }
                     }
                 }
@@ -388,10 +388,10 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
                 for (const [title, norm] of titleMap.entries()) {
                     if (norm === normalized) {
                         updates.push({
+                            outcome: 'notFound',
                             sql: `UPDATE epg_programs SET enriched = 1 WHERE title = ?`,
                             args: [title]
                         });
-                        stats.notFound++;
                     }
                 }
             }
@@ -402,13 +402,22 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
             }
         }
 
-        // Execute all updates inside a single database transaction!
-        if (updates.length > 0) {
-            await db.execute("BEGIN TRANSACTION");
-            for (const update of updates) {
-                await db.execute({ sql: update.sql, args: update.args });
+        // Failed COMMITs can leave libSQL holding a stale snapshot even after
+        // rollback. Keep that state off the server's long-lived connection.
+        if (updates.length) {
+            const writer = openDatabase();
+            try {
+                await writer.execute('PRAGMA busy_timeout = 5000');
+                await writer.execute('PRAGMA foreign_keys = ON');
+                const batchSize = 100;
+                for (let i = 0; i < updates.length; i += batchSize) {
+                    const batch = updates.slice(i, i + batchSize);
+                    await writer.batch(batch, 'write');
+                    for (const update of batch) stats[update.outcome]++;
+                }
+            } finally {
+                writer.close();
             }
-            await db.execute("COMMIT");
         }
 
         const endTime = new Date();

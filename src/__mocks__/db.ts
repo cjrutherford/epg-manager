@@ -13,6 +13,7 @@ export const mockInitDb = jest.fn();
 
 // The mock db object matching the real db interface
 export const db = {
+  batch: jest.fn(),
   execute: mockExecute
 };
 
