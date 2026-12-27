@@ -1,4 +1,5 @@
-import { db, getSetting, openDatabase } from '../db';
+import { retrySqliteWrite } from './sqlite-retry';
+import { db, getSetting } from '../db';
 import { emitLog, emitProgress, emitProgressComplete } from '../events';
 import axios from 'axios';
 
@@ -118,7 +119,7 @@ async function getCachedMetadata(normalizedTitle: string): Promise<CachedMetadat
  * Cache metadata for a title
  */
 async function cacheMetadata(normalizedTitle: string, show: TVMazeShow | null): Promise<void> {
-    await db.execute({
+    await retrySqliteWrite(db, 'metadata cache', writer => writer.execute({
         sql: `INSERT OR REPLACE INTO tvmaze_cache (title_normalized, tvmaze_id, genres, rating, cached_at)
               VALUES (?, ?, ?, ?, ?)`,
         args: [
@@ -128,7 +129,7 @@ async function cacheMetadata(normalizedTitle: string, show: TVMazeShow | null): 
             show?.rating?.average ? String(show.rating.average) : null,
             Date.now()
         ]
-    });
+    }));
 }
 
 /**
@@ -269,10 +270,10 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
                 uniqueNormalized.add(normalized);
             } else {
                 stats.skipped++;
-                await db.execute({
+                await retrySqliteWrite(db, 'skipped titles', writer => writer.execute({
                     sql: `UPDATE epg_programs SET enriched = 1 WHERE title = ?`,
                     args: [title]
-                });
+                }));
             }
         }
 
@@ -405,18 +406,11 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
         // Failed COMMITs can leave libSQL holding a stale snapshot even after
         // rollback. Keep that state off the server's long-lived connection.
         if (updates.length) {
-            const writer = openDatabase();
-            try {
-                await writer.execute('PRAGMA busy_timeout = 5000');
-                await writer.execute('PRAGMA foreign_keys = ON');
-                const batchSize = 100;
-                for (let i = 0; i < updates.length; i += batchSize) {
-                    const batch = updates.slice(i, i + batchSize);
-                    await writer.batch(batch, 'write');
-                    for (const update of batch) stats[update.outcome]++;
-                }
-            } finally {
-                writer.close();
+            const batchSize = 100;
+            for (let i = 0; i < updates.length; i += batchSize) {
+                const batch = updates.slice(i, i + batchSize);
+                await retrySqliteWrite(db, 'metadata enrichment', writer => writer.batch(batch, 'write'));
+                for (const update of batch) stats[update.outcome]++;
             }
         }
 

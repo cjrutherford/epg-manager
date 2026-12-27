@@ -1,5 +1,7 @@
+import { retrySqliteWrite } from './services/sqlite-retry';
 import { eventBus } from './events';
 import { db } from './db';
+import type { InStatement } from '@libsql/client';
 import {
     clearQueue,
     completeRunning,
@@ -59,6 +61,10 @@ eventBus.on('progress', (data) => {
     }
 });
 
+function saveJobState(statement: InStatement) {
+    return retrySqliteWrite(db, 'sync job history', writer => writer.execute(statement));
+}
+
 export async function startJob(type = 'full_sync'): Promise<string> {
     const jobId = `job_${Date.now()}`;
     currentJob.id = jobId;
@@ -73,13 +79,13 @@ export async function startJob(type = 'full_sync'): Promise<string> {
 
     try {
         if (db && typeof db.execute === 'function') {
-            await db.execute({
+            await saveJobState({
                 sql: `INSERT INTO sync_jobs (id, type, status, cancel_requested, start_time) 
                       VALUES (?, ?, 'running', 0, ?)`,
                 args: [jobId, type, currentJob.startTime]
             });
         }
-    } catch (_) {}
+    } catch (error) { console.error('[Job] Failed to persist sync state:', error); }
     return jobId;
 }
 
@@ -89,12 +95,12 @@ export async function requestJobCancel(): Promise<void> {
         if (currentJob.id) {
             try {
                 if (db && typeof db.execute === 'function') {
-                    await db.execute({
+                    await saveJobState({
                         sql: `UPDATE sync_jobs SET cancel_requested = 1 WHERE id = ?`,
                         args: [currentJob.id]
                     });
                 }
-            } catch (_) {}
+            } catch (error) { console.error('[Job] Failed to persist sync state:', error); }
         }
     }
 }
@@ -109,7 +115,7 @@ export async function completeJob(stats: JobStatus['stats'], error: string | nul
         try {
             if (db && typeof db.execute === 'function') {
                 const status = error ? 'failed' : (currentJob.cancelRequested ? 'cancelled' : 'completed');
-                await db.execute({
+                await saveJobState({
                     sql: `UPDATE sync_jobs 
                           SET status = ?, end_time = ?, stats_json = ?, progress_json = ?, error_message = ? 
                           WHERE id = ?`,
@@ -123,7 +129,7 @@ export async function completeJob(stats: JobStatus['stats'], error: string | nul
                     ]
                 });
             }
-        } catch (_) {}
+        } catch (error) { console.error('[Job] Failed to persist sync state:', error); }
     }
 }
 

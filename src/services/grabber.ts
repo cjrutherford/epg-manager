@@ -1,3 +1,4 @@
+import { retrySqliteWrite } from './sqlite-retry';
 import './patch-axios';
 import { db, DB_DIR } from '../db';
 import { fork } from 'child_process';
@@ -57,21 +58,21 @@ async function recordSiteAttempt(site: string, success: boolean) {
     const now = Date.now();
 
     if (success) {
-        await db.execute({
+        await retrySqliteWrite(db, 'guide status', writer => writer.execute({
             sql: `INSERT INTO site_status (site, last_attempt, last_success, failure_count) 
                   VALUES (?, ?, ?, 0)
                   ON CONFLICT(site) DO UPDATE SET 
                   last_attempt = ?, last_success = ?, failure_count = 0`,
             args: [site, now, now, now, now]
-        });
+        }));
     } else {
-        await db.execute({
+        await retrySqliteWrite(db, 'guide status', writer => writer.execute({
             sql: `INSERT INTO site_status (site, last_attempt, failure_count) 
                   VALUES (?, ?, 1)
                   ON CONFLICT(site) DO UPDATE SET 
                   last_attempt = ?, failure_count = failure_count + 1`,
             args: [site, now, now]
-        });
+        }));
     }
 }
 
@@ -81,31 +82,31 @@ export async function recordChannelGrabResult(xmltvId: string, success: boolean)
 
     if (success) {
         // Reset failure count on success
-        await db.execute({
+        await retrySqliteWrite(db, 'guide status', writer => writer.execute({
             sql: `INSERT INTO channel_grab_status (xmltv_id, consecutive_failures, last_success, auto_disabled) 
                   VALUES (?, 0, ?, 0)
                   ON CONFLICT(xmltv_id) DO UPDATE SET 
                   consecutive_failures = 0, last_success = ?`,
             args: [xmltvId, now, now]
-        });
+        }));
         return;
     }
 
     // Keep failure history for diagnostics and provider selection.
-    await db.execute({
+    await retrySqliteWrite(db, 'guide status', writer => writer.execute({
         sql: `INSERT INTO channel_grab_status (xmltv_id, consecutive_failures, last_failure) 
               VALUES (?, 1, ?)
               ON CONFLICT(xmltv_id) DO UPDATE SET 
               consecutive_failures = consecutive_failures + 1, last_failure = ?`,
         args: [xmltvId, now, now]
-    });
+    }));
 }
 
 async function recordChannelSiteResult(xmltvId: string, site: string, success: boolean, programCount: number): Promise<void> {
     const now = Date.now();
     try {
         if (success) {
-            await db.execute({
+            await retrySqliteWrite(db, 'guide status', writer => writer.execute({
                 sql: `INSERT INTO channel_site_status (xmltv_id, site, success_count, failure_count, last_program_count, last_attempt)
                       VALUES (?, ?, 1, 0, ?, ?)
                       ON CONFLICT(xmltv_id, site) DO UPDATE SET
@@ -113,16 +114,16 @@ async function recordChannelSiteResult(xmltvId: string, site: string, success: b
                       last_program_count = ?,
                       last_attempt = ?`,
                 args: [xmltvId, site, programCount, now, programCount, now]
-            });
+            }));
         } else {
-            await db.execute({
+            await retrySqliteWrite(db, 'guide status', writer => writer.execute({
                 sql: `INSERT INTO channel_site_status (xmltv_id, site, success_count, failure_count, last_program_count, last_attempt)
                       VALUES (?, ?, 0, 1, 0, ?)
                       ON CONFLICT(xmltv_id, site) DO UPDATE SET
                       failure_count = failure_count + 1,
                       last_attempt = ?`,
                 args: [xmltvId, site, now, now]
-            });
+            }));
         }
     } catch (e: any) {
         console.error('Failed to record channel site result:', e.message);
@@ -624,9 +625,9 @@ export async function grabChannelInProcess(xmltvId: string, epgDays: string, for
 }
 
 async function recordGrabLog(xmltvId: string, site: string, success: boolean, message: string, programCount: number, durationMs: number) {
-    await db.execute({
+    await retrySqliteWrite(db, 'guide history', writer => writer.execute({
         sql: `INSERT INTO grab_logs (xmltv_id, site, timestamp, success, message, program_count, duration_ms) 
               VALUES (?, ?, ?, ?, ?, ?, ?)`,
         args: [xmltvId, site, Date.now(), success ? 1 : 0, message, programCount, durationMs]
-    });
+    }));
 }

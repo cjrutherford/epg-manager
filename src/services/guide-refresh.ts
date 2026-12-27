@@ -1,3 +1,4 @@
+import { retrySqliteWrite } from './sqlite-retry';
 import type { Client, InStatement } from '@libsql/client';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
@@ -62,7 +63,7 @@ export async function replaceGuideSlots(db: Client, id: string, site: string, pr
             args: chunk.flat()
         });
     }
-    await db.batch(statements, 'write');
+    await retrySqliteWrite(db, 'guide listings', writer => writer.batch(statements, 'write'));
     return slots.size;
 }
 

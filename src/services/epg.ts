@@ -1,3 +1,4 @@
+import { retrySqliteWrite } from './sqlite-retry';
 import { readStreamOverrides, streamSource, playlistSource } from './stream-overrides';
 import { rebrandedGuide, GuideNameIndex, guideCountry, streamCountry, conflictingFeed } from './guide-matching';
 import { persistProgrammes } from './sources/adapters/xmltv';
@@ -782,7 +783,7 @@ export async function matchChannelsToIptvOrg(
 
 async function executeBatchUpdates(updates: { sql: string; args: any[] }[]) {
     if (updates.length === 0) return;
-    await db.batch(updates, 'write');
+    await retrySqliteWrite(db, 'channel matches', writer => writer.batch(updates, 'write'));
 }
 
 

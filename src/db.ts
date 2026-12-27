@@ -18,7 +18,9 @@ export function openDatabase() {
   return createClient({ url: `file:${dbPath}` });
 }
 
-export const db = openDatabase();
+// Sync writers must be able to discard a busy libSQL connection without
+// replacing the shared client used by the API and other background tasks.
+export const db = Object.assign(openDatabase(), { openWriter: openDatabase });
 
 export async function configureConnection() {
   await db.execute('PRAGMA busy_timeout = 5000;');

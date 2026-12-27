@@ -576,9 +576,6 @@ export async function runFullSync() {
         }
 
         if (getJobStatus().cancelRequested) throw new Error("Sync cancelled by user");
-        // 2. Update IPTV-ORG Metadata & Match — stream newly matched IDs into the grabber
-        //    as matching progresses, so EPG grabs start immediately rather than waiting
-        //    for all 1,000+ channels to finish matching first.
         emitLog("Updating IPTV-ORG metadata and matching channels...", "info");
         emitProgress('Updating IPTV-ORG metadata...', 0, 1, 'metadata');
         if (process.env.SKIP_IPTV_ORG_UPDATE !== '1') await updateIptvOrgData(controller.signal);
@@ -595,16 +592,13 @@ export async function runFullSync() {
         await syncGuideSources(Number(epgDays) || 2);
         if (getJobStatus().cancelRequested) throw new Error('Sync cancelled by user');
 
-        // Initialize our streaming pipeline queue
+        // Commit all channel matches before starting child-process writers.
+        // setMatchingComplete queues the distinct enabled IDs from the database.
+        await matchChannelsToIptvOrg(undefined, () => !!getJobStatus().cancelRequested);
+        if (getJobStatus().cancelRequested) throw new Error('Sync cancelled by user');
         const pipeline = new PipelineQueue(epgDays);
         activePipeline = pipeline;
 
-        // Run matching for channels; matched IDs stream into grabber as they match
-        await matchChannelsToIptvOrg((newIds) => {
-            if (newIds.length === 0) return;
-            emitLog(`[Pipeline] Queuing batch of ${newIds.length} matched channels for EPG grab...`, "info");
-            return pipeline.enqueueMatched(newIds);
-        }, () => !!getJobStatus().cancelRequested);
         // Get total enabled channel count from channels table
         const totalChannelsRes = await db.execute(`
             SELECT COUNT(*) as c, COUNT(NULLIF(COALESCE(m.epg_id,c.matched_epg_id),'')) AS matched
@@ -616,7 +610,7 @@ export async function runFullSync() {
         // Tell the pipeline no more matches are coming
         await pipeline.setMatchingComplete(totalChannelsCount, matchedCount, unmatchedCount);
 
-        // Wait for all grab batches (streaming + full pass) AND enrichment to finish
+        // Wait for all grab batches AND enrichment to finish
         emitLog(`Waiting for background EPG grabs and metadata enrichment to finish...`, "info");
         await pipeline.waitForCompletion();
 
