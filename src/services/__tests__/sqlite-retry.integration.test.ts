@@ -50,3 +50,27 @@ it('limits retries for persistent locks and never retries a constraint violation
         jest.useRealTimers();
     }
 });
+
+it('renews a stale shared snapshot before a session write and export cleanup', async () => {
+    const worker = createClient({ url: 'file:' + join(DB_DIR, 'local.db') });
+    const retries: string[] = [];
+    const observe = ({message}: {message: string}) => {
+        if (message.startsWith('[SQLite]')) retries.push(message);
+    };
+    eventBus.on('log', observe);
+    try {
+        // Force the stale read snapshot seen on the deployed server.
+        await db.execute('BEGIN DEFERRED');
+        await db.execute('SELECT * FROM settings');
+        await worker.execute("INSERT INTO settings (key,value) VALUES ('new-guide','fresh')");
+        await db.execute("INSERT INTO admin_sessions (token_hash,created_at,expires_at) VALUES ('test',1,2)");
+        expect(retries).toHaveLength(1);
+        expect((await db.execute("SELECT value FROM settings WHERE key='new-guide'")).rows[0].value).toBe('fresh');
+        expect((await worker.execute("SELECT count(*) n FROM admin_sessions WHERE token_hash='test'")).rows[0].n).toBe(1);
+        await db.execute("DELETE FROM admin_sessions WHERE token_hash='test'");
+        expect((await worker.execute("SELECT count(*) n FROM admin_sessions WHERE token_hash='test'")).rows[0].n).toBe(0);
+    } finally {
+        eventBus.off('log', observe);
+        worker.close();
+    }
+});

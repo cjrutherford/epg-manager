@@ -1,5 +1,6 @@
 import { initViewerStore } from './services/ot/viewer-session';
-import { createClient } from "@libsql/client";
+import { isSqliteContention, retrySqliteOperation } from './services/sqlite-retry';
+import { createClient, type Client, type TransactionMode } from "@libsql/client";
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -18,17 +19,53 @@ export function openDatabase() {
   return createClient({ url: `file:${dbPath}` });
 }
 
-// Sync writers must be able to discard a busy libSQL connection without
-// replacing the shared client used by the API and other background tasks.
-export const db = Object.assign(openDatabase(), { openWriter: openDatabase });
+let shared = openDatabase();
+
+async function configureLocal(client: Client) {
+  await client.executeMultiple(`
+    PRAGMA busy_timeout = 500;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA cache_size = -4000;
+    PRAGMA journal_size_limit = 67108864;
+    PRAGMA temp_store = MEMORY;
+  `);
+}
+
+// Keep the exported object stable for routes and services that retain a Client.
+// A busy libSQL connection can keep reading an obsolete WAL snapshot even when
+// other connections can write. Retire only the instance that actually failed.
+function atomic<T>(operation: (client: Client) => Promise<T>) {
+  return retrySqliteOperation('shared database', async () => {
+    const client = shared;
+    try {
+      return await operation(client);
+    } catch (error) {
+      if (isSqliteContention(error) && client === shared && !client.closed) {
+        shared = openDatabase();
+        client.close();
+        await configureLocal(shared);
+      }
+      throw error;
+    }
+  });
+}
+
+export const db: Client & { openWriter: typeof openDatabase } = {
+  openWriter: openDatabase,
+  execute: statement => atomic(client => client.execute(statement)),
+  batch: (statements, mode) => atomic(client => client.batch(statements, mode)),
+  // Only acquiring the transaction is safe to retry. Its caller owns the body.
+  transaction: (mode?: TransactionMode) => atomic(client => client.transaction(mode)),
+  executeMultiple: sql => shared.executeMultiple(sql),
+  sync: () => shared.sync(),
+  close: () => shared.close(),
+  get closed() { return shared.closed; },
+  get protocol() { return shared.protocol; }
+};
 
 export async function configureConnection() {
-  await db.execute('PRAGMA busy_timeout = 5000;');
+  await configureLocal(shared);
   await db.execute('PRAGMA journal_mode = WAL;');
-  await db.execute('PRAGMA synchronous = NORMAL;');
-  await db.execute('PRAGMA cache_size = -4000;');
-  await db.execute('PRAGMA journal_size_limit = 67108864;');
-  await db.execute('PRAGMA temp_store = MEMORY;');
 }
 
 export async function initDb() {
