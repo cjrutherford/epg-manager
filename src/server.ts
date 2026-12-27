@@ -419,7 +419,7 @@ export let activePipeline: PipelineQueue | null = null;
  * `syncCatalog` and `fetchGuide` through the adapter context, so this is one
  * network request per source.
  */
-async function syncGuideSources(days: number, selected?: Set<string>): Promise<{ sources: number; programmes: number }> {
+async function syncGuideSources(days: number, selected?: Set<string>, signal?: AbortSignal): Promise<{ sources: number; programmes: number }> {
     registerBuiltInAdapters();
     const sources = (await listSources()).filter(source => source.enabled && source.provides.includes('guide') && (!selected || selected.has(source.key)));
     let importedSources = 0;
@@ -439,12 +439,18 @@ async function syncGuideSources(days: number, selected?: Set<string>): Promise<{
             continue;
         }
 
+        const started = Date.now();
+        const heartbeat = setInterval(() => {
+            emitLog(`Importing guide: ${source.label} (${Math.floor((Date.now() - started) / 1000)}s elapsed)`, 'info');
+        }, 30_000);
         try {
             const cached = await db.execute({
                 sql: 'SELECT 1 FROM epg_programs WHERE source = ? AND stop > ? LIMIT 1',
                 args: [source.key, guideTime(Date.now())]
             });
+            emitLog(`Importing guide: ${source.label}`, 'info');
             const ctx = createAdapterContext(source.key, {
+                signal,
                 readValidators: cached.rows.length > 0,
                 useValidators: descriptor.fetch.conditional !== false
             });
@@ -485,8 +491,11 @@ async function syncGuideSources(days: number, selected?: Set<string>): Promise<{
             });
             emitLog(`${source.label}: imported ${stored.programmes} programme(s) from ${stored.channels} channel(s)`, 'info');
         } catch (e: any) {
+            if (signal?.aborted) throw e;
             await recordSourceSync(source.key, { status: 'failed', error: e.message });
             emitLog(`${source.label}: guide import failed — ${e.message}`, 'warning');
+        } finally {
+            clearInterval(heartbeat);
         }
     }
 
@@ -589,7 +598,7 @@ export async function runFullSync() {
         // scraper matching that follows; import them before matching so the
         // first sync produces programmes as well as channels.
         emitLog('Importing configured guide sources...', 'info');
-        await syncGuideSources(Number(epgDays) || 2);
+        await syncGuideSources(Number(epgDays) || 2, undefined, controller.signal);
         if (getJobStatus().cancelRequested) throw new Error('Sync cancelled by user');
 
         // Commit all channel matches before starting child-process writers.

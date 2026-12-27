@@ -14,6 +14,8 @@
  */
 
 import type { InStatement } from '@libsql/client';
+import { backoffDelayMs, isRetryableError, isRetryableStatus } from '../http-policy';
+import { setTimeout as delay } from 'node:timers/promises';
 import { guideTime } from '../../guide-refresh';
 import * as sax from 'sax';
 import { Readable } from 'stream';
@@ -185,9 +187,27 @@ async function fetchAndParse(
     if (channelMap) {
         // Regional listings can exceed half a gigabyte inflated. Keep only
         // the reviewed stations and decode UTF-8 across network chunk boundaries.
-        const result = await ctx.fetchStream(url, options);
-        if (!result.notModified && result.stream) {
-            parsed = await parseXmltv(result.stream as Readable, { limit, channelMap });
+        for (let attempt = 1; ; attempt++) {
+            ctx.signal?.throwIfAborted();
+            try {
+                const result = await ctx.fetchStream(url, options);
+                if (!result.notModified && result.stream) {
+                    const input = result.stream as Readable;
+                    try {
+                        parsed = await parseXmltv(input, { limit, channelMap });
+                    } finally {
+                        input.destroy();
+                    }
+                }
+                break;
+            } catch (error: any) {
+                const interrupted = ['ERR_STREAM_PREMATURE_CLOSE', 'Z_BUF_ERROR'].includes(error.code);
+                if (attempt >= 3 || ctx.signal?.aborted ||
+                    !(interrupted || isRetryableError(error) || isRetryableStatus(error.response?.status))) throw error;
+                error.response?.data?.destroy?.();
+                ctx.log(`${descriptor.label}: guide download interrupted (${error.code || error.response?.status}), retry ${attempt}/2`, 'warning');
+                await delay(backoffDelayMs(attempt), undefined, { signal: ctx.signal });
+            }
         }
     } else {
         const result = await ctx.fetch(url, options);

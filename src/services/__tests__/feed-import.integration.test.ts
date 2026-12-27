@@ -158,3 +158,34 @@ it('waits for Retry-After, retries a connection reset and stops on a permanent f
         jest.useRealTimers();
     }
 });
+
+it('reopens an interrupted gzip guide and commits only the successful validators', async () => {
+    const { createAdapterContext } = await import('../sources/index.js');
+    const { xmltvAdapter } = await import('../sources/adapters/xmltv.js');
+    const ctx = createAdapterContext('interrupted');
+    const stream = new PassThrough();
+    const body = gzipSync('<tv><channel id="one"><display-name>News</display-name></channel></tv>');
+    get.mockClear().mockResolvedValueOnce({status: 200, headers: {etag:'partial'}, data: stream})
+        .mockResolvedValueOnce({status: 200, headers: {etag:'complete'}, data: Readable.from([body])});
+    const pending = xmltvAdapter.syncCatalog!({
+        id: 'interrupted', label: 'News', kind: 'xmltv', provides: ['guide'], enabled: true, priority: 1,
+        fetch: {url: 'https://example.org/news.xml.gz', channelMap: {one:'local'}, compression:'gzip'}
+    }, ctx);
+    stream.once('resume', () => {
+        stream.write(body.subarray(0, 12));
+        stream.destroy(Object.assign(new Error('reset'), {code:'ECONNRESET'}));
+    });
+    expect((await pending).rows).toHaveLength(1);
+    expect(get).toHaveBeenCalledTimes(2);
+    expect((await loadValidators('interrupted')).etag).toBeNull();
+    await ctx.commitValidators();
+    expect((await loadValidators('interrupted')).etag).toBe('complete');
+});
+
+it('stops an idle compressed body and propagates timeout to the parser', async () => {
+    const stream = new PassThrough();
+    get.mockResolvedValueOnce({status: 200, headers: {}, data: stream});
+    const result = await fetchSourceStream('https://example.org/idle.gz', {gzip:true,timeoutMs:25});
+    await expect(text(result.stream!)).rejects.toMatchObject({code:'ETIMEDOUT'});
+    expect(stream.destroyed).toBe(true);
+});

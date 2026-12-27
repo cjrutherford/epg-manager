@@ -137,10 +137,9 @@ export async function seedFixture(dbDir: string): Promise<void> {
     }
 
     // ── Guide data ──────────────────────────────
-    // Anchored to the top of the current hour so "now" always falls inside the
-    // window, without the times being random.
-    const base = new Date();
-    base.setUTCMinutes(0, 0, 0);
+    // Keep the current episode on air even when the suite crosses an hour boundary.
+    const base = new Date(Date.now() - 15 * 60_000);
+    base.setUTCSeconds(0, 0);
 
     const matched = channels.filter(c => c.matched);
     let programmes = 0;

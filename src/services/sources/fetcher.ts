@@ -7,6 +7,7 @@
  */
 
 import axios from 'axios';
+import { pipeline, Transform, type Readable } from 'node:stream';
 import * as zlib from 'zlib';
 import fs from 'fs';
 import { db, DB_DIR } from '../../db';
@@ -67,6 +68,7 @@ export async function saveValidators(sourceKey: string, state: ValidatorState): 
 }
 
 export interface FetchOptions {
+    signal?: AbortSignal;
     etag?: string | null;
     lastModified?: string | null;
     maxBytes?: number;
@@ -207,6 +209,7 @@ export async function fetchSourceStream(url: string, options: FetchOptions = {})
 
     const response = await axios.get(url, {
         responseType: 'stream',
+        signal: options.signal,
         timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         decompress: true,
         ...({ maxRetries: 0 } as any),
@@ -223,27 +226,34 @@ export async function fetchSourceStream(url: string, options: FetchOptions = {})
     const lastModified = headerValue(response.headers, 'last-modified');
 
     if (isNotModified(response.status)) {
+        response.data?.destroy?.();
         return { notModified: true, status: 304, etag, lastModified };
     }
 
-    let stream: NodeJS.ReadableStream = response.data;
-
-    // A .gz payload is separate from transport encoding, which axios already handled.
-    if (options.gzip) {
-        stream = stream.pipe(zlib.createGunzip());
-    }
-
-    // Enforce the byte cap as bytes arrive — Content-Length can be absent or lie.
+    // pipe() alone leaves the inflater waiting forever when the HTTP body
+    // closes early. Propagate failures in both directions, including byte caps.
+    const body: Readable = response.data;
     const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-    if (maxBytes > 0) {
-        let received = 0;
-        stream.on('data', (chunk: Buffer) => {
+    let received = 0;
+    const stream = new Transform({
+        transform(chunk, _encoding, done) {
             received += chunk.length;
-            if (exceedsByteCap(received, maxBytes)) {
-                (stream as any).destroy?.(new Error(`Response exceeded the ${maxBytes} byte cap`));
-            }
-        });
-    }
+            if (maxBytes > 0 && exceedsByteCap(received, maxBytes)) {
+                done(new Error(`Response exceeded the ${maxBytes} byte cap`));
+            } else done(null, chunk);
+        }
+    });
+    const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const expire = () => body.destroy(Object.assign(new Error('Source download timed out'), { code: 'ETIMEDOUT' }));
+    const idle = setTimeout(expire, timeout);
+    const deadline = setTimeout(expire, Math.max(300_000, timeout));
+    body.on('data', () => idle.refresh());
+    const finished = () => {
+        clearTimeout(idle);
+        clearTimeout(deadline);
+    };
+    if (options.gzip) pipeline(body, zlib.createGunzip(), stream, finished);
+    else pipeline(body, stream, finished);
 
     return { notModified: false, status: response.status, stream, etag, lastModified };
 }

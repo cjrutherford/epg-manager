@@ -45,6 +45,7 @@ export interface SourceContext extends AdapterContext {
  * having to know they exist.
  */
 export interface ContextOptions {
+    signal?: AbortSignal;
     /**
      * Whether this context participates in the conditional cache. Off for
      * probes: a probe is a read-only inspection, and letting it store
@@ -63,6 +64,7 @@ export function createAdapterContext(sourceKey: string, options: ContextOptions 
     let pending: { etag: string | null; lastModified: string | null } | undefined;
 
     return {
+        signal: options.signal,
         fetch: async (url, fetchOptions = {}) => {
             const stored = useValidators && options.readValidators !== false
                 ? await loadValidators(sourceKey)
@@ -86,6 +88,7 @@ export function createAdapterContext(sourceKey: string, options: ContextOptions 
                 : { etag: null, lastModified: null };
 
             const result = await fetchSourceStream(url, {
+                signal: options.signal,
                 ...fetchOptions,
                 etag: fetchOptions.etag ?? stored.etag,
                 lastModified: fetchOptions.lastModified ?? stored.lastModified
