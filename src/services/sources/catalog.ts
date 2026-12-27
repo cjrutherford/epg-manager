@@ -91,7 +91,26 @@ const GUIDE_SOURCES: BuiltInSource[] = EPGSHARE_TAGS.map(({ tag, label, region }
     }
 }));
 
-const BUILT_IN: BuiltInSource[] = [...FAST_SOURCES, ...GUIDE_SOURCES];
+const XUMO_GUIDE: BuiltInSource = {
+    id: 'xumo-us-guide',
+    kind: 'xmltv',
+    label: 'Xumo Play (US) — BuddyChewChew',
+    provides: ['guide'],
+    enabled: false,
+    priority: 90,
+    category: 'guide',
+    host: 'raw.githubusercontent.com',
+    channelCountEstimate: 445,
+    coverage: { region: 'US' },
+    fetch: {
+        url: 'https://raw.githubusercontent.com/BuddyChewChew/xumo-playlist-generator/main/playlists/xumo_epg.xml.gz',
+        compression: 'gzip',
+        refresh: '2h',
+        conditional: true
+    }
+};
+
+const BUILT_IN: BuiltInSource[] = [...FAST_SOURCES, ...GUIDE_SOURCES, XUMO_GUIDE];
 
 export function getBuiltInCatalog(): BuiltInSource[] {
     return BUILT_IN.map(source => ({

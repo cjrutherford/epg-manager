@@ -208,12 +208,14 @@ async function upsertIptvOrgSources(sites: string[]) {
         const featured = getFeaturedIptvOrgSource(site);
         await db.execute({
             sql: `INSERT INTO sources (
-                    key, provider, site, label, enabled, priority, grab_capable,
+                    key, provider, site, label, kind, provides, enabled, priority, grab_capable,
                     channel_count_estimate, imported_rows, last_sync_at, last_sync_status, last_error, notes
                   )
-                  VALUES (?, ?, ?, ?, 1, ?, 1, ?, 0, ?, 'syncing', NULL, ?)
+                  VALUES (?, ?, ?, ?, 'scraper-repo', 'guide', 1, ?, 1, ?, 0, ?, 'syncing', NULL, ?)
                   ON CONFLICT(key) DO UPDATE SET
                     provider = excluded.provider,
+                    kind = excluded.kind,
+                    provides = excluded.provides,
                     site = excluded.site,
                     label = excluded.label,
                     -- priority and enabled are the user's to set; a catalogue
@@ -257,7 +259,7 @@ async function refreshIptvOrgSourceImportCounts(siteErrors: Map<string, string> 
                     SELECT COUNT(*) FROM epg_source_channels esc WHERE esc.source_key = sources.key
                   ),
                   last_sync_at = ?
-              WHERE provider = ?`,
+              WHERE provider = ? AND kind = 'scraper-repo'`,
         args: [now, 'iptv-org']
     });
 
@@ -267,7 +269,7 @@ async function refreshIptvOrgSourceImportCounts(siteErrors: Map<string, string> 
               SET last_sync_status = CASE WHEN imported_rows > 0 THEN 'success' ELSE 'empty' END,
                   last_error = CASE WHEN imported_rows > 0 THEN NULL
                                     ELSE 'Source refresh imported no channels' END
-              WHERE provider = ?`,
+              WHERE provider = ? AND kind = 'scraper-repo'`,
         args: ['iptv-org']
     });
 

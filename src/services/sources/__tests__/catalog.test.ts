@@ -28,9 +28,10 @@ describe('built-in catalogue', () => {
     }
   });
 
-  it('ships the EPGShare feeds as guide sources', () => {
+  it('ships EPGShare and Xumo as compressed guide sources', () => {
     const guide = getGuideSources();
-    expect(guide).toHaveLength(10);
+    expect(guide.filter(source => source.id.startsWith('epgshare01-'))).toHaveLength(10);
+    expect(guide.find(source => source.id === 'xumo-us-guide')?.fetch.url).toMatch(/xumo_epg\.xml\.gz$/);
     for (const source of guide) {
       expect(source.provides).toEqual(['guide']);
       expect(source.kind).toBe('xmltv');

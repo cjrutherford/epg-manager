@@ -28,8 +28,17 @@ it('publishes parsed sites and keeps the last usable catalogue and preferences a
             '<channels><channel xmltv_id="news.us" site="sample.org" site_id="12" lang="en">News</channel></channels>',
         'sites/empty.org/README': 'empty',
     };
+    await db.execute(`INSERT INTO sources
+        (key,provider,site,label,kind,provides,grab_capable,imported_rows,last_sync_status,last_sync_at)
+        VALUES ('playlist:us','iptv-org','local','US','m3u','channels',0,1561,'success',123)`);
     archive(files);
     await updateIptvOrgData();
+    expect((await db.execute("SELECT * FROM sources WHERE site='sample.org'")).rows[0]).toMatchObject({
+        kind: 'scraper-repo', provides: 'guide', imported_rows: 1, last_sync_status: 'success',
+    });
+    expect((await db.execute("SELECT * FROM sources WHERE key='playlist:us'")).rows[0]).toMatchObject({
+        imported_rows: 1561, last_sync_status: 'success', last_error: null, last_sync_at: 123,
+    });
     const channels = async () =>
         (await db.execute("SELECT * FROM epg_source_channels WHERE site='sample.org'")).rows;
     expect(await channels()).toMatchObject([{ xmltv_id: 'news.us', site_id: '12', name: 'News' }]);
