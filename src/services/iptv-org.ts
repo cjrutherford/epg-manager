@@ -4,7 +4,7 @@ import cliProgress from 'cli-progress';
 import * as fs from 'fs';
 import * as path from 'path';
 import { spawn } from 'child_process';
-import axios from 'axios';
+import { downloadArchive } from './iptv-org-download';
 import AdmZip from 'adm-zip';
 import { formatMemorySnapshot } from './memory';
 import { IptvOrgChannelRow, parseIptvOrgChannelsXmlStream } from './iptv-org-parser';
@@ -15,36 +15,13 @@ import { clearAllStaging, commitStaging, discardStaging, stageRows } from './sou
 const REPO_URL = 'https://github.com/iptv-org/epg.git';
 const DATA_DIR = path.join(DB_DIR, 'iptv-org-epg');
 
-async function downloadAndExtractZip(url: string, targetDir: string): Promise<void> {
+async function downloadAndExtractZip(url: string, targetDir: string, signal?: AbortSignal): Promise<void> {
     const zipPath = path.join(DB_DIR, 'temp-download.zip');
     const extractDir = path.join(DB_DIR, 'temp-extract');
 
     try {
-        // Download with streaming
-        const response = await axios.get(url, { responseType: 'stream', timeout: 120000 });
-        const totalLength = parseInt(String(response.headers['content-length'] || '0'), 10);
-        let received = 0;
+        await downloadArchive(url, zipPath, 'metadata', signal);
 
-        const writer = fs.createWriteStream(zipPath);
-        response.data.pipe(writer);
-
-        let lastLogTime = 0;
-        response.data.on('data', (chunk: Buffer) => {
-            received += chunk.length;
-            const now = Date.now();
-            if (totalLength > 0 && now - lastLogTime > 2000) {
-                lastLogTime = now;
-                const pct = Math.round((received / totalLength) * 100);
-                emitLog(`Downloading... ${pct}% (${(received / 1024 / 1024).toFixed(1)}MB)`, 'info');
-            }
-        });
-
-        await new Promise<void>((resolve, reject) => {
-            writer.on('finish', resolve);
-            writer.on('error', reject);
-        });
-
-        // Clean target and extract
         fs.rmSync(extractDir, { recursive: true, force: true });
         fs.mkdirSync(extractDir, { recursive: true });
 
@@ -61,7 +38,13 @@ async function downloadAndExtractZip(url: string, targetDir: string): Promise<vo
 
         const extractedPath = path.join(extractDir, rootDir);
 
-        // Atomically replace target
+        // Keep the working scrapers available if installation fails or is cancelled.
+        if (!fs.existsSync(path.join(extractedPath, 'sites'))) throw new Error('Sites directory missing');
+        if (!fs.existsSync(path.join(extractedPath, 'node_modules'))) {
+            await installDependencies(extractedPath, signal);
+        }
+        signal?.throwIfAborted();
+
         fs.rmSync(targetDir, { recursive: true, force: true });
         fs.renameSync(extractedPath, targetDir);
 
@@ -73,7 +56,7 @@ async function downloadAndExtractZip(url: string, targetDir: string): Promise<vo
     }
 }
 
-export async function updateIptvOrgData() {
+export async function updateIptvOrgData(signal?: AbortSignal) {
     try {
         emitLog("Updating IPTV-ORG Channel Map from source repo...", "info");
         emitLog(formatMemorySnapshot('iptv-org update start'), 'info');
@@ -81,7 +64,7 @@ export async function updateIptvOrgData() {
         emitLog("Downloading latest IPTV-ORG EPG zip archive...", "info");
         await downloadAndExtractZip(
             'https://github.com/iptv-org/epg/archive/refs/heads/master.zip',
-            DATA_DIR
+            DATA_DIR, signal
         );
 
         // The live catalogue is deliberately NOT cleared here. It used to be
@@ -89,11 +72,6 @@ export async function updateIptvOrgData() {
         // parse left the corpus truncated and matching ran against the remains
         // (R4). Rows now go to staging and are swapped in only on success.
         await clearAllStaging();
-
-        if (!fs.existsSync(path.join(DATA_DIR, 'node_modules'))) {
-            emitLog("Scraper dependencies missing. Installing...", "info", true);
-            await runCommand('npm', ['install', '--ignore-scripts'], DATA_DIR);
-        }
 
         const sitesDir = path.join(DATA_DIR, 'sites');
         if (!fs.existsSync(sitesDir)) {
@@ -355,13 +333,30 @@ async function insertBatch(batch: IptvOrgChannelRow[]) {
     }
 }
 
-function runCommand(cmd: string, args: string[], cwd?: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-        const proc = spawn(cmd, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-        proc.on('close', (code) => {
-            if (code === 0) resolve();
-            else reject(new Error(`Command ${cmd} ${args.join(' ')} failed with code ${code}`));
+async function installDependencies(cwd: string, signal?: AbortSignal): Promise<void> {
+    const message = 'Installing IPTV-ORG scraper dependencies...';
+    emitLog(message);
+    emitProgress(message, 0, 1, 'metadata');
+    const started = Date.now();
+    const timer = setInterval(() => {
+        emitProgress(`${message} ${Math.floor((Date.now() - started) / 1000)}s`, 0, 1, 'metadata');
+    }, 10_000);
+    try {
+        await new Promise<void>((resolve, reject) => {
+            // Unread stdout/stderr pipes can block npm indefinitely.
+            const proc = spawn('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], {
+                cwd, stdio: 'ignore', timeout: 300_000, killSignal: 'SIGKILL'
+            });
+            const stop = () => { proc.kill('SIGKILL'); };
+            signal?.addEventListener('abort', stop, { once: true });
+            proc.on('error', reject);
+            proc.on('close', (code, killed) => {
+                signal?.removeEventListener('abort', stop);
+                if (code === 0) resolve();
+                else reject(new Error(killed ? 'Scraper installation interrupted or timed out' : `npm install exited with code ${code}`));
+            });
         });
-        proc.on('error', (err) => reject(err));
-    });
+    } finally {
+        clearInterval(timer);
+    }
 }

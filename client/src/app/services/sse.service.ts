@@ -1,3 +1,5 @@
+import { AuthService } from './auth.service';
+import { readProgressStream } from './progress-stream';
 import { Injectable, NgZone } from '@angular/core';
 import { Subject, Observable, BehaviorSubject } from 'rxjs';
 
@@ -19,7 +21,7 @@ export type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
 
 @Injectable({ providedIn: 'root' })
 export class SseService {
-    private eventSource: EventSource | null = null;
+    private connection: AbortController | null = null;
     private logs$ = new Subject<SseLogEvent>();
     private progress$ = new Subject<SseProgressEvent>();
     private report$ = new Subject<any>();
@@ -27,7 +29,7 @@ export class SseService {
     private reconnectAttempt = 0;
     private reconnectTimer: any = null;
 
-    constructor(private zone: NgZone) { }
+    constructor(private zone: NgZone, private auth: AuthService) { }
 
     get logEvents(): Observable<SseLogEvent> { return this.logs$.asObservable(); }
     get progressEvents(): Observable<SseProgressEvent> { return this.progress$.asObservable(); }
@@ -35,71 +37,42 @@ export class SseService {
     get status(): Observable<ConnectionStatus> { return this.connectionStatus$.asObservable(); }
 
     connect(): void {
-        if (this.eventSource) return;
-
+        if (this.connection || this.reconnectTimer) return;
+        const token = this.auth.getToken();
+        if (!token) return;
+        const controller = new AbortController();
+        this.connection = controller;
         this.zone.runOutsideAngular(() => {
-            const EventSourceImpl = (typeof window !== 'undefined' && (window as any)['__zone_symbol__EventSource']) || EventSource;
-            const es = new EventSourceImpl('/api/progress');
-            this.eventSource = es;
-
-            es.onopen = () => {
-                this.zone.run(() => {
-                    this.reconnectAttempt = 0;
-                    this.connectionStatus$.next('connected');
-                });
+            const reconnect = () => {
+                if (this.connection !== controller) return;
+                this.connection = null;
+                this.zone.run(() => this.connectionStatus$.next('reconnecting'));
+                const delay = Math.min(30000, 1000 * 2 ** Math.min(++this.reconnectAttempt, 5) + Math.random() * 500);
+                this.reconnectTimer = setTimeout(() => {
+                    this.reconnectTimer = null;
+                    this.connect();
+                }, delay);
             };
-
-            es.addEventListener('log', (event: any) => {
+            readProgressStream(token, controller.signal, () => {
+                if (this.connection !== controller) return;
+                this.reconnectAttempt = 0;
+                this.zone.run(() => this.connectionStatus$.next('connected'));
+            }, (event, data) => {
+                if (this.connection !== controller) return;
                 this.zone.run(() => {
-                    if (this.connectionStatus$.value !== 'connected') {
-                        this.connectionStatus$.next('connected');
-                    }
-                    try {
-                        const raw = JSON.parse(event.data);
-                        // The server emits `type`; older clients expected `level`.
-                        this.logs$.next({ message: raw.message ?? '', level: raw.level ?? raw.type ?? 'info' });
-                    } catch { }
+                    if (event === 'log') this.logs$.next({ message: data.message ?? '', level: data.level ?? data.type ?? 'info' });
+                    if (event === 'progress') this.progress$.next(data);
+                    if (event === 'report') this.report$.next(data);
                 });
-            });
-
-            es.addEventListener('progress', (event: any) => {
-                this.zone.run(() => {
-                    if (this.connectionStatus$.value !== 'connected') {
-                        this.connectionStatus$.next('connected');
-                    }
-                    try { this.progress$.next(JSON.parse(event.data)); } catch { }
-                });
-            });
-
-            es.addEventListener('report', (event: any) => {
-                this.zone.run(() => {
-                    try { this.report$.next(JSON.parse(event.data)); } catch { }
-                });
-            });
-
-            es.onerror = () => {
-                this.zone.run(() => {
-                    this.disconnect();
-                    this.connectionStatus$.next('reconnecting');
-                    this.reconnectAttempt++;
-                    const backoffMs = Math.min(30000, Math.pow(2, Math.min(this.reconnectAttempt, 5)) * 1000 + Math.floor(Math.random() * 500));
-                    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-                    this.reconnectTimer = setTimeout(() => this.connect(), backoffMs);
-                });
-            };
+            }).then(reconnect, reconnect);
         });
     }
 
     disconnect(): void {
-        if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-        }
-        if (this.eventSource) {
-            this.eventSource.close();
-            this.eventSource = null;
-        }
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        this.connection?.abort();
+        this.connection = null;
         this.connectionStatus$.next('disconnected');
     }
 }
-

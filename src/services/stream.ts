@@ -331,4 +331,4 @@ process.on('SIGINT', () => StreamManager.stopAll());
 process.on('exit', () => StreamManager.stopAll());
 
 // Check for abandoned streams every 10 seconds
-setInterval(() => StreamManager.cleanup(), 10000);
+setInterval(() => StreamManager.cleanup(), 10000).unref();

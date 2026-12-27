@@ -9,6 +9,10 @@ afterAll(() => rmSync(DB_DIR, { recursive: true, force: true }));
 
 describe('Retry & Resilience Improvements', () => {
     describe('isTransientError', () => {
+        it('retries a temporary DNS failure but skips unresolved guide hosts', () => {
+            expect(isTransientError({ code: 'EAI_AGAIN' })).toBe(true);
+            expect(isTransientError({ code: 'ENOTFOUND' })).toBe(false);
+        });
         it('identifies status 429 and 503 as transient errors', () => {
             expect(isTransientError({ response: { status: 429 } })).toBe(true);
             expect(isTransientError({ response: { status: 502 } })).toBe(true);

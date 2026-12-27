@@ -529,7 +529,11 @@ async function runGuideRefresh() {
     }
 }
 
+let fullSyncController: AbortController | undefined;
+
 export async function runFullSync() {
+    const controller = new AbortController();
+    fullSyncController = controller;
     recentJobLogs.length = 0;
     await startJob('full_sync');
     try {
@@ -539,11 +543,12 @@ export async function runFullSync() {
         // Refresh iptv-org playlists first to make sure any imported local iptv-org playlists have fresh URLs
         try {
             emitLog("Updating local iptv-org playlists...", "info");
-            if (process.env.SKIP_IPTV_ORG_UPDATE !== '1') await updateIptvOrgPlaylists();
+            if (process.env.SKIP_IPTV_ORG_UPDATE !== '1') await updateIptvOrgPlaylists(controller.signal);
         } catch (e: any) {
             emitLog(`Failed to update iptv-org playlists: ${e.message}`, "warning");
         }
 
+        controller.signal.throwIfAborted();
         // 1. Refresh Playlists (multi-playlist support)
         const playlistUrls = await playlistInputs();
 
@@ -576,7 +581,7 @@ export async function runFullSync() {
         //    for all 1,000+ channels to finish matching first.
         emitLog("Updating IPTV-ORG metadata and matching channels...", "info");
         emitProgress('Updating IPTV-ORG metadata...', 0, 1, 'metadata');
-        if (process.env.SKIP_IPTV_ORG_UPDATE !== '1') await updateIptvOrgData();
+        if (process.env.SKIP_IPTV_ORG_UPDATE !== '1') await updateIptvOrgData(controller.signal);
         invalidateIptvOrgCache(); // matching cache now stale — will reload on next matchChannelsToIptvOrg call
 
         if (getJobStatus().cancelRequested) throw new Error("Sync cancelled by user");
@@ -663,6 +668,7 @@ export async function runFullSync() {
         await completeJob(null, e.message);
         eventBus.emit('report', { error: e.message });
     } finally {
+        fullSyncController = undefined;
         activePipeline = null;
     }
 }
@@ -822,6 +828,7 @@ app.post('/api/sync/cancel', requireAuth, async (req: any, res: any) => {
     }
     emitLog("Sync cancellation requested by user...", "warning");
     requestJobCancel();
+    fullSyncController?.abort();
     if (activePipeline) {
         activePipeline.cancel();
     } else {

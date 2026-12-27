@@ -2,36 +2,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { DB_DIR } from '../db';
 import { emitLog } from '../events';
-import axios from 'axios';
+import { downloadArchive } from './iptv-org-download';
 import AdmZip from 'adm-zip';
 
-async function downloadAndExtractZip(url: string, targetDir: string): Promise<void> {
+async function downloadAndExtractZip(url: string, targetDir: string, signal?: AbortSignal): Promise<void> {
     const zipPath = path.join(DB_DIR, 'temp-playlists.zip');
     const extractDir = path.join(DB_DIR, 'temp-playlists-extract');
 
     try {
-        const response = await axios.get(url, { responseType: 'stream', timeout: 120000 });
-        const totalLength = parseInt(String(response.headers['content-length'] || '0'), 10);
-        let received = 0;
-
-        const writer = fs.createWriteStream(zipPath);
-        response.data.pipe(writer);
-
-        let lastLogTime = 0;
-        response.data.on('data', (chunk: Buffer) => {
-            received += chunk.length;
-            const now = Date.now();
-            if (totalLength > 0 && now - lastLogTime > 2000) {
-                lastLogTime = now;
-                const pct = Math.round((received / totalLength) * 100);
-                emitLog(`Downloading playlists... ${pct}% (${(received / 1024 / 1024).toFixed(1)}MB)`, 'info');
-            }
-        });
-
-        await new Promise<void>((resolve, reject) => {
-            writer.on('finish', resolve);
-            writer.on('error', reject);
-        });
+        await downloadArchive(url, zipPath, 'playlist', signal);
 
         fs.rmSync(extractDir, { recursive: true, force: true });
         fs.mkdirSync(extractDir, { recursive: true });
@@ -62,14 +41,14 @@ async function downloadAndExtractZip(url: string, targetDir: string): Promise<vo
  * Downloads the compiled iptv-org/iptv playlists from the gh-pages branch zip archive.
  * Extracts them natively to the local DB_DIR for zero-404 browsing and local fetching.
  */
-export async function updateIptvOrgPlaylists(): Promise<void> {
+export async function updateIptvOrgPlaylists(signal?: AbortSignal): Promise<void> {
     const targetDir = path.join(DB_DIR, 'iptv-org-playlists');
 
     emitLog('Downloading latest IPTV-ORG playlists archive...', 'info');
 
     await downloadAndExtractZip(
         'https://github.com/iptv-org/iptv/archive/refs/heads/gh-pages.zip',
-        targetDir
+        targetDir, signal
     );
 
     emitLog('IPTV-ORG playlists archive downloaded and extracted successfully.', 'success');

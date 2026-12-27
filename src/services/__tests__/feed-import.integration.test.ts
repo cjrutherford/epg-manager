@@ -1,11 +1,12 @@
 import { db, DB_DIR } from '../../../test/support/database';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { gzipSync } from 'node:zlib';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import axios from 'axios';
 import AdmZip from 'adm-zip';
+import { eventBus } from '../../events';
 import { updateIptvOrgData } from '../iptv-org';
 import { updateIptvOrgPlaylists } from '../iptv-org-playlists';
 import { fetchSource, fetchSourceStream, saveValidators, loadValidators } from '../sources/fetcher';
@@ -50,6 +51,55 @@ it('replaces a playlist archive only after successful extraction', async () => {
     await expect(updateIptvOrgPlaylists()).rejects.toThrow();
     expect(readFileSync(join(DB_DIR, 'iptv-org-playlists/countries/us.m3u'), 'utf8')).toBe('#EXTM3U');
     expect(existsSync(join(DB_DIR, 'temp-playlists.zip'))).toBe(false);
+});
+
+it('rejects a broken archive stream and cleans up the partial file', async () => {
+    const data = Readable.from((async function* () {
+        yield Buffer.from('partial');
+        throw new Error('connection reset');
+    })());
+    get.mockResolvedValueOnce({ headers: {}, data });
+    await expect(updateIptvOrgPlaylists()).rejects.toThrow('connection reset');
+    expect(existsSync(join(DB_DIR, 'temp-playlists.zip'))).toBe(false);
+});
+
+it('cancels a stalled download even when no content length was sent', async () => {
+    const controller = new AbortController();
+    const data = new PassThrough();
+    get.mockResolvedValueOnce({ headers: {}, data });
+    const pending = updateIptvOrgPlaylists(controller.signal);
+    data.write('partial');
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(data.destroyed).toBe(true);
+    expect(existsSync(join(DB_DIR, 'temp-playlists.zip'))).toBe(false);
+});
+
+it('stops a blocked scraper install and preserves the previous working copy', async () => {
+    const current = join(DB_DIR, 'iptv-org-epg');
+    mkdirSync(current, { recursive: true });
+    writeFileSync(join(current, 'previous'), 'working');
+    archive({ 'sites/sample.org/README': 'new' });
+    const bin = join(DB_DIR, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'npm'), '#!/bin/sh\nexec sleep 60\n', { mode: 0o755 });
+    const original = process.env.PATH;
+    const controller = new AbortController();
+    const onProgress = ({ message }: { message: string }) => {
+        if (message.startsWith('Installing IPTV-ORG')) setImmediate(() => controller.abort());
+    };
+    eventBus.on('progress', onProgress);
+    try {
+        process.env.PATH = bin + ':' + original;
+        await updateIptvOrgData(controller.signal);
+        expect(controller.signal.aborted).toBe(true);
+        expect(readFileSync(join(current, 'previous'), 'utf8')).toBe('working');
+        expect(existsSync(join(DB_DIR, 'temp-extract'))).toBe(false);
+    } finally {
+        process.env.PATH = original;
+        eventBus.off('progress', onProgress);
+    }
 });
 
 it('honours validators, limits and compression for local files and streams', async () => {
