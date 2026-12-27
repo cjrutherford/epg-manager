@@ -202,7 +202,7 @@ async function runWithConcurrency<T>(
  * Enrich EPG programs with TVMaze metadata.
  * If channelId is provided, only enriches programs for that specific channel (used by pipeline queue).
  */
-export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
+export async function enrichProgramsWithMetadata(channelId?: string, allowLookup?: () => boolean): Promise<{
     totalPrograms: number;
     enriched: number;
     notFound: number;
@@ -361,6 +361,8 @@ export async function enrichProgramsWithMetadata(channelId?: string): Promise<{
         // Process cache misses sequentially with delay
         let processedCount = stats.fromCache + stats.skipped;
         for (const normalized of cacheMisses) {
+            // Leave deferred titles pending. Overrides and cached hits still commit below.
+            if (allowLookup && !allowLookup()) break;
             try {
                 await delay(REQUEST_DELAY_MS);
                 apiCalls++;

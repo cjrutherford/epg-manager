@@ -144,6 +144,13 @@ describe('isRefreshDue', () => {
     expect(isRefreshDue(d, now - 13 * 3600_000, now)).toBe(true);
   });
 
+  it('retries failed feeds after 15 minutes without waiting for the normal cadence', () => {
+    const d = normalizeDescriptor(base({ fetch: { url: 'https://x/y.xml', refresh: '12h' } }));
+    expect(isRefreshDue(d, now - 14 * 60_000, now, true)).toBe(false);
+    expect(isRefreshDue(d, now - 15 * 60_000, now, true)).toBe(true);
+    expect(isRefreshDue({ ...d, enabled: false }, null, now, true)).toBe(false);
+  });
+
   it('never refreshes a disabled source', () => {
     const d = normalizeDescriptor(base({ enabled: false }));
     expect(isRefreshDue(d, null, now)).toBe(false);

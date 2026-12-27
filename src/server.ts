@@ -510,7 +510,7 @@ async function dueGuides() {
     for (const source of await listSources()) {
         if (!source.enabled || source.kind !== 'xmltv' || !source.provides.includes('guide')) continue;
         const d = await getSourceDescriptor(source.key);
-        if (d && isRefreshDue(d, source.lastSyncAt, Date.now())) due.add(source.key);
+        if (d && isRefreshDue(d, source.lastSyncAt, Date.now(), source.lastSyncStatus === 'failed')) due.add(source.key);
     }
     return due;
 }

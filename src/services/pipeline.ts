@@ -53,6 +53,21 @@ export class PipelineQueue {
     private grabsSuccessful = 0;
     private grabsFailed = 0;
 
+    // Share one window across channels. Starting it on the first cache miss
+    // avoids charging playlist downloads or matching against the lookup time.
+    private lookupDeadline?: number;
+    private lookupsDeferred = false;
+    private readonly allowLookup = () => {
+        if (this.isCancelled) return false;
+        this.lookupDeadline ??= Date.now() + 120_000;
+        if (Date.now() < this.lookupDeadline) return true;
+        if (!this.lookupsDeferred) {
+            this.lookupsDeferred = true;
+            emitLog('TVMaze lookup limit reached (2 minutes). Using cached metadata and leaving new titles pending.', 'info');
+        }
+        return false;
+    };
+
     private totalToEnrich = 0;
     private enrichesCompleted = 0;
     private enrichesSuccessful = 0;
@@ -398,7 +413,7 @@ export class PipelineQueue {
             const xmltvId = this.enrichQueue.shift()!;
             this.activeEnriches++;
 
-            enrichProgramsWithMetadata(xmltvId).then((stats) => {
+            enrichProgramsWithMetadata(xmltvId, this.allowLookup).then((stats) => {
                 if (this.isCancelled) return;
                 this.enrichesSuccessful += stats.enriched;
             }).catch((err) => {
@@ -439,7 +454,7 @@ export class PipelineQueue {
                 this.finished = true;
                 this.emitGrabProgress();
                 if (this.totalToEnrich > 0) {
-                    emitProgressComplete('enrich', `Complete: Enriched programs for ${this.enrichesCompleted}/${this.totalToEnrich} channels ✓`, this.totalToEnrich);
+                    emitProgressComplete('enrich', `Checked ${this.enrichesCompleted}/${this.totalToEnrich} channels${this.lookupsDeferred ? " (remaining TVMaze lookups deferred)" : ""}`, this.totalToEnrich);
                 } else {
                     emitProgressComplete('enrich', 'Complete: No pending programs to enrich ✓', 0);
                 }

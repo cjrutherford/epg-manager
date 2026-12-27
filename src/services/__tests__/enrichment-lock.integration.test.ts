@@ -34,3 +34,15 @@ it.each(['statement', 'commit'])('releases the writer after an enrichment %s fai
         worker.close();
     }
 });
+
+it('applies local metadata but leaves network lookups pending after the sync deadline', async () => {
+    await setSetting('metadata_enrichment_enabled', 'true');
+    await db.execute("INSERT OR REPLACE INTO metadata_overrides (title_normalized,tvmaze_id,genres) VALUES ('known',34,'Drama')");
+    await db.execute(`INSERT INTO epg_programs (channel_id,title,enriched,start,stop)
+        VALUES ('budget','Known',0,'1','2'),('budget','Uncached',0,'2','3')`);
+    const allowed = jest.fn(() => false);
+    await enrichProgramsWithMetadata('budget', allowed);
+    expect(allowed).toHaveBeenCalled();
+    expect((await db.execute("SELECT enriched FROM epg_programs WHERE channel_id='budget' ORDER BY start")).rows)
+        .toMatchObject([{ enriched: 1 }, { enriched: 0 }]);
+});

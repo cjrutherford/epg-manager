@@ -230,9 +230,10 @@ export function redactUrl(url: string): string {
 }
 
 /** Is this source due for a refresh? */
-export function isRefreshDue(descriptor: SourceDescriptor, lastSyncAt: number | null, now: number): boolean {
+export function isRefreshDue(descriptor: SourceDescriptor, lastSyncAt: number | null, now: number, failed = false): boolean {
     if (!descriptor.enabled) return false;
     if (!lastSyncAt) return true;
     const interval = parseDuration(descriptor.fetch.refresh) ?? parseDuration(DEFAULT_FETCH.refresh)!;
-    return now - lastSyncAt >= interval;
+    // A failed download should not consume the entire refresh interval.
+    return now - lastSyncAt >= (failed ? Math.min(interval, 15 * 60_000) : interval);
 }
